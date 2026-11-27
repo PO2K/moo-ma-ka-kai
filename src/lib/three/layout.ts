@@ -1,0 +1,274 @@
+/**
+ * Where everything sits on the 3D table.
+ *
+ * Pure geometry: given the game view, the selected card and the canvas aspect
+ * ratio, return a pose for every card plus the opponents' seats. No WebGL in
+ * here, so it can be unit-tested in Node.
+ *
+ * World: the table top is the plane y = 0. The viewer sits at +z looking
+ * towards -z, so "far" seats have negative z and the viewer's hand is near +z.
+ * Rotations are Euler angles in YXZ order (heading first, then tilt, then roll).
+ */
+import { PerspectiveCamera, Vector3 } from 'three';
+import type { View } from '../../../shared/protocol';
+
+export const CARD_W = 1;
+export const CARD_H = 1.42;
+
+type Vec3 = [number, number, number];
+
+export interface Pose {
+  pos: Vec3;
+  rot: Vec3;
+  scale: number;
+}
+
+export interface CardSlot extends Pose {
+  /** Stable identity so a card keeps its mesh while it moves between zones. */
+  key: string;
+  /** Card id for a face we know, or null for a face-down card in someone else's hand. */
+  card: string | null;
+  zone: 'hand' | 'pile' | 'pending' | 'seat';
+  /** Player the card belongs to right now (hand owner, or who played the pending card). */
+  owner: string | null;
+  /** Where a newly created mesh starts before flying to its pose. */
+  spawn?: Pose;
+  /** Hovers gently (the card awaiting a verdict). */
+  bob?: boolean;
+  /** Can be tapped (cards in the viewer's own hand). */
+  pickable?: boolean;
+}
+
+export interface Seat {
+  id: string;
+  pos: Vec3;
+  heading: number;
+  isJudge: boolean;
+  isTurn: boolean;
+  /** Cards in hand; null for the judge, who holds none. */
+  count: number | null;
+}
+
+export interface Layout {
+  slots: CardSlot[];
+  seats: Seat[];
+}
+
+const FACE_UP = -Math.PI / 2;
+const FACE_DOWN = Math.PI / 2;
+const HAND_Z = 3.3;
+const HAND_Y = 0.78;
+/** More opponents than this and the table switches to its tighter arrangement. */
+export const CROWDED = 6;
+/** Name tags sit this far behind their seat, so they clear the face-down cards. */
+export const LABEL_BACK = 0.8;
+/** Where the card awaiting a verdict hovers for a viewer without a hand: big and close, since judging it is their whole job. */
+const WATCH_PENDING = { pos: [0, 1.0, 2.3] as Vec3, scale: 1.5 };
+/** Pose a card is dealt from: face-down in the middle of the table. */
+const DECK: Pose = { pos: [0, 0.3, 0.2], rot: [FACE_DOWN, 0, 0], scale: 0.9 };
+
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+const rad = (deg: number) => (deg * Math.PI) / 180;
+
+/**
+ * How phone-like the canvas is: 1 for a tall portrait screen, 0 for landscape.
+ * On a portrait screen the width is what limits the zoom, so there is spare
+ * height. The layout spends it on bigger cards and a deeper table.
+ */
+export function narrowness(aspect: number): number {
+  return clamp((0.95 - aspect) / 0.35, 0, 1);
+}
+
+/** Size of the cards in the viewer's hand. */
+const handScale = (aspect: number) => 1 + 0.3 * narrowness(aspect);
+/** Furthest a hand card's centre may sit from the middle; bigger cards overlap more instead of spreading wider. */
+const handSpan = (aspect: number) => 2.1 - 0.3 * narrowness(aspect);
+/** Half the width the hand needs on screen, including the fan's rotation. */
+const handReach = (aspect: number) => handSpan(aspect) + handScale(aspect) * 0.5 + 0.15;
+/** How far the seats are pushed back from the middle. */
+const depth = (aspect: number) => 1 + 0.5 * narrowness(aspect);
+/** Size of the face-down cards in front of each opponent. */
+const seatScale = (aspect: number) => 0.5 + 0.12 * narrowness(aspect);
+/** Size of the accepted cards in the middle. */
+const pileScale = (aspect: number) => 1 + 0.2 * narrowness(aspect);
+/** Centre of the pile; `TableScene` draws the chalk circle around it. */
+export const pileZ = (aspect: number) => 0.45 - 0.85 * narrowness(aspect);
+
+/**
+ * Camera elevation above the table. Tall phone screens look down more steeply
+ * so the table fills the height; wide screens get a flatter, more dramatic angle.
+ */
+export function elevationFor(aspect: number): number {
+  const t = clamp((aspect - 0.6) / 0.8, 0, 1);
+  return rad(64 - 16 * t);
+}
+
+/** Points that must stay on screen, whatever the aspect ratio. */
+function mustFit(aspect: number, hasHand: boolean): Vector3[] {
+  const reach = handReach(aspect);
+  const d = depth(aspect);
+  const near = hasHand
+    ? [
+        new Vector3(-reach, HAND_Y, HAND_Z), new Vector3(reach, HAND_Y, HAND_Z), // hand, left and right
+        new Vector3(0, 0.05, HAND_Z + 0.75 * handScale(aspect)),                 // bottom edge of the hand
+      ]
+    : [
+        // No hand to show (the judge, or someone waiting for the next round):
+        // only the card awaiting a verdict needs room, so the camera can move in.
+        new Vector3(-1.2, WATCH_PENDING.pos[1], WATCH_PENDING.pos[2]), new Vector3(1.2, WATCH_PENDING.pos[1], WATCH_PENDING.pos[2]),
+        new Vector3(0, 0.1, WATCH_PENDING.pos[2] + 1.0),
+      ];
+  return [
+    ...near,
+    new Vector3(-2.75, 0.6, -1.4 * d), new Vector3(2.75, 0.6, -1.4 * d),     // side seats and labels
+    new Vector3(0, 1.0, -2.9 * d - 0.2 - LABEL_BACK),                                    // far seat label
+  ];
+}
+
+/** Does this viewer hold cards this round? The judge and late joiners do not. */
+export function holdsCards(view: View | null): boolean {
+  return !view || view.order.includes(view.me);
+}
+
+/** Aim the camera at the table and pull back just far enough to fit everything. */
+export function fitCamera(camera: PerspectiveCamera, aspect: number, hasHand = true): void {
+  const elevation = elevationFor(aspect);
+  // Without a hand along the near edge, look further back so the table stays centred.
+  const target = new Vector3(0, 0.2, hasHand ? 0.35 : -0.45);
+  const dir = new Vector3(0, Math.sin(elevation), Math.cos(elevation));
+  const points = mustFit(aspect, hasHand);
+  camera.aspect = aspect;
+  camera.updateProjectionMatrix();
+
+  const fits = (distance: number) => {
+    camera.position.copy(target).addScaledVector(dir, distance);
+    camera.lookAt(target);
+    camera.updateMatrixWorld(true);
+    return points.every((p) => {
+      const n = p.clone().project(camera);
+      return Math.abs(n.x) <= 0.94 && Math.abs(n.y) <= 0.94;
+    });
+  };
+
+  // Binary search for the closest distance at which every point is visible.
+  let lo = 4;
+  let hi = 60;
+  for (let i = 0; i < 24; i++) {
+    const mid = (lo + hi) / 2;
+    if (fits(mid)) hi = mid; else lo = mid;
+  }
+  fits(hi);
+}
+
+/** Everyone except the viewer, left to right around the far side of the table. */
+export function seatsFor(view: View, aspect: number): Seat[] {
+  const me = view.order.indexOf(view.me);
+  // Start with the player after me so turn order runs clockwise from my left.
+  const ids = me >= 0 ? [...view.order.slice(me + 1), ...view.order.slice(0, me)] : [...view.order];
+  if (view.judge !== view.me) ids.splice(Math.ceil(ids.length / 2), 0, view.judge); // judge sits opposite
+
+  const turnId = view.order[view.turn];
+  const d = depth(aspect);
+  // A crowded table wraps further round the sides to give each seat more room.
+  const arc = ids.length > CROWDED ? 78 : 65;
+  return ids.map((id, i) => {
+    const theta = ids.length === 1 ? 0 : rad(-arc + (2 * arc * i) / (ids.length - 1));
+    const isJudge = id === view.judge;
+    return {
+      id,
+      pos: [2.2 * Math.sin(theta), 0, -2.9 * d * Math.cos(theta) - 0.2],
+      heading: -theta,
+      isJudge,
+      isTurn: view.phase === 'play' && id === turnId,
+      count: isJudge ? null : (view.counts[id] ?? 0),
+    };
+  });
+}
+
+/** Small repeatable tilt so the pile looks hand-placed, not machine-aligned. */
+function jitter(card: string): number {
+  const seed = Number(card[0]) * 7 + Number(card[1]) * 13 + Number(card[2]) * 29;
+  return ((seed % 11) - 5) * 0.03;
+}
+
+/** Face-down pose at a seat, used for opponents' cards and as a fly-in/fly-out point. */
+export function seatPose(seat: Seat, aspect: number, offset = 0, lift = 0): Pose {
+  const scale = seatScale(aspect);
+  const dx = offset * 0.34 * scale;
+  return {
+    pos: [seat.pos[0] + dx * Math.cos(seat.heading), 0.012 + lift, seat.pos[2] - dx * Math.sin(seat.heading)],
+    rot: [FACE_DOWN, seat.heading - offset * 0.14, 0],
+    scale,
+  };
+}
+
+export function computeLayout(view: View, sel: string | null, aspect: number): Layout {
+  const slots: CardSlot[] = [];
+  const seats = seatsFor(view, aspect);
+  const tilt = elevationFor(aspect) * 0.86; // lean cards back so they face the camera
+  const pendingCard = view.pending?.c ?? null;
+  const narrow = narrowness(aspect);
+
+  // --- Opponents: a small face-down fan per seat ---
+  const crowded = seats.length > CROWDED;
+  const maxBacks = crowded ? 3 : 5;
+  for (const seat of seats) {
+    const shown = Math.min(seat.count ?? 0, maxBacks);
+    for (let j = 0; j < shown; j++) {
+      slots.push({
+        key: `b:${seat.id}:${j}`, card: null, zone: 'seat', owner: seat.id,
+        ...seatPose(seat, aspect, j - (shown - 1) / 2, j * 0.004),
+      });
+    }
+  }
+
+  // --- Pile: the last five accepted cards in a row, newest on the right and on top ---
+  const recent = view.pile.slice(-5);
+  const pile = pileScale(aspect);
+  const pileAt = pileZ(aspect);
+  recent.forEach((card, i) => {
+    const latest = i === recent.length - 1;
+    slots.push({
+      key: `c:${card}`, card, zone: 'pile', owner: null,
+      pos: [(i - (recent.length - 1) / 2) * (crowded ? 0.42 : 0.58) * pile, 0.012 * (i + 1), pileAt],
+      rot: [FACE_UP, jitter(card), 0],
+      scale: (latest ? 1.15 : 0.85) * pile,
+    });
+  });
+
+  // --- Pending: hovering above the table, facing the camera ---
+  if (view.pending) {
+    const from = seats.find((s) => s.id === view.pending!.u);
+    slots.push({
+      key: `c:${view.pending.c}`, card: view.pending.c, zone: 'pending', owner: view.pending.u,
+      // Kept in front of the pile: players need to compare it with the cards already accepted.
+      ...(holdsCards(view)
+        ? { pos: [0, 1.25 - 0.2 * narrow, 1.75 - 0.35 * narrow] as Vec3, scale: 1.3 - 0.12 * narrow }
+        : WATCH_PENDING),
+      rot: [-tilt, 0, 0], bob: true,
+      spawn: from ? seatPose(from, aspect) : undefined,
+    });
+  }
+
+  // --- My hand: a fan along the near edge (the pending card has already left it) ---
+  const hand = view.hand.filter((c) => c !== pendingCard);
+  const size = handScale(aspect);
+  const spacing = Math.min(0.78 * size, (2 * handSpan(aspect)) / Math.max(hand.length - 1, 1));
+  hand.forEach((card, i) => {
+    const t = i - (hand.length - 1) / 2;
+    const raise = card === sel ? 0.42 * size : 0; // slide the selected card up along its own face
+    slots.push({
+      key: `c:${card}`, card, zone: 'hand', owner: view.me, pickable: true, spawn: DECK,
+      pos: [
+        t * spacing,
+        HAND_Y + raise * Math.cos(tilt),
+        // Each card sits a hair in front of the one to its left, so the fan overlaps consistently.
+        HAND_Z + i * 0.014 - raise * Math.sin(tilt),
+      ],
+      rot: [-tilt, 0, -t * 0.045],
+      scale: size,
+    });
+  });
+
+  return { slots, seats };
+}

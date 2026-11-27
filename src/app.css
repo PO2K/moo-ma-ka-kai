@@ -1,0 +1,94 @@
+/* Global styles: design tokens, base elements, and the few pieces shared by
+   several screens. Anything used by one component lives in that component. */
+
+/* ---------- Tokens: an indigo board with a wooden ledge; Playpen Sans Thai throughout ---------- */
+:root {
+  --board: #3b34a8;
+  --board-deep: #29237d;
+  --chalk: #f4f3ff;
+  --chalk-dim: rgba(244, 243, 255, .72);
+  --chalk-line: rgba(244, 243, 255, .38);
+  --ledge: #b98a56;
+  --ledge-edge: #d7ad7c;
+  --ledge-ink: #2c1c0d;
+  --c-blue: #9ad6f0;
+  --c-pink: #f7b1c6;
+  --c-yellow: #f7dc72;
+  --card-ink: #1f1b4d;
+  --ok: #c9eea4;
+  --no: #ffab99;
+  --display: "Playpen Sans Thai", "Thonburi", "Leelawadee UI", "Noto Sans Thai", sans-serif;
+  --body: "Playpen Sans Thai", "Thonburi", "Leelawadee UI", "Noto Sans Thai", system-ui, sans-serif;
+  color-scheme: light;
+  box-sizing: border-box;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --board: #1f1b52; --board-deep: #131036;
+    --ledge: #8a6238; --ledge-edge: #a87c4c; --ledge-ink: #fbeedb;
+    color-scheme: dark;
+  }
+}
+
+/* ---------- Base ---------- */
+*, *::before, *::after { box-sizing: border-box; }
+html { height: 100%; }
+body {
+  height: 100%; margin: 0;
+  background: var(--board);
+  background-image: radial-gradient(120% 80% at 50% 0%, transparent 40%, var(--board-deep) 100%);
+  color: var(--chalk);
+  font-family: var(--body); font-size: 16px; line-height: 1.6;
+  -webkit-tap-highlight-color: transparent;
+}
+#app { height: 100%; display: flex; flex-direction: column; max-width: 560px; margin: 0 auto; }
+h1, h2 { font-family: var(--display); font-weight: 700; margin: 0; line-height: 1.25; }
+p { margin: 0; }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 3px solid var(--c-yellow); outline-offset: 2px; }
+
+/* Faint animal pattern behind every screen; the board colour shows through. */
+.backdrop { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; opacity: .1; pointer-events: none; }
+
+/* ---------- Layout helpers ---------- */
+.scroll { flex: 1; overflow-y: auto; padding: 20px 18px 24px; }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.stack { display: flex; flex-direction: column; gap: 14px; }
+.dim { color: var(--chalk-dim); }
+h2.sec { font-family: var(--body); font-weight: 600; font-size: .875rem; color: var(--chalk-dim); margin-bottom: 6px; }
+
+/* ---------- Buttons ---------- */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: 48px; padding: 8px 18px;
+  border: 2px solid var(--chalk); border-radius: 14px;
+  background: transparent; color: var(--chalk); font-weight: 600;
+}
+.btn.fill { background: var(--chalk); color: var(--board-deep); }
+.btn.ok { border-color: var(--ok); background: var(--ok); color: #1d3312; }
+.btn.no { border-color: var(--no); background: var(--no); color: #47130a; }
+.btn.small { min-height: 36px; padding: 4px 12px; font-size: .875rem; border-width: 1.5px; }
+.btn.ink { border-color: var(--ledge-ink); color: var(--ledge-ink); }
+.btn.ink.fill { background: var(--ledge-ink); color: var(--ledge); }
+.btn:disabled { opacity: .45; cursor: default; }
+.linkbtn { background: none; border: 0; padding: 4px 0; color: var(--chalk-dim); text-decoration: underline; font-size: .875rem; }
+
+/* ---------- People list (lobby and end screen) ---------- */
+.people { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.people li, .people button {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%;
+  min-height: 48px; padding: 8px 14px; text-align: left;
+  border: 1.5px solid var(--chalk-line); border-radius: 14px; background: transparent;
+}
+.people .is-judge { border-color: var(--c-yellow); }
+.people li.bare { padding: 0; border: 0; min-height: 0; }
+.tag { font-size: .8125rem; padding: 2px 10px; border-radius: 999px; background: var(--c-yellow); color: var(--card-ink); white-space: nowrap; }
+.tag.plain { background: transparent; color: var(--chalk-dim); border: 1px solid var(--chalk-line); }
+
+/* ---------- The slate that shows a rule (judge's view and the reveal) ---------- */
+.slate { padding: 14px 16px; border-radius: 14px; background: var(--board-deep); border: 2px solid var(--c-yellow); }
+.slate .rule { font-family: var(--display); font-size: 1.25rem; line-height: 1.45; }
+.slate .where { font-size: .8125rem; color: var(--c-yellow); }

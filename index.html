@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ใครไม่รู้</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🐷</text></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Playpen+Sans+Thai:wght@400;600;700&display=swap" rel="stylesheet">
+</head>
+<body>
+
+<!-- Animal faces, drawn once and reused on every card -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="an-0" viewBox="0 0 64 64"><!-- หมู -->
+    <path d="M10 10l14 6-10 10z M54 10l-14 6 10 10z" fill="#ec8aa0" stroke="#24302c" stroke-width="2.5" stroke-linejoin="round"/>
+    <circle cx="32" cy="35" r="24" fill="#fbc3cf" stroke="#24302c" stroke-width="2.5"/>
+    <ellipse cx="32" cy="41" rx="12" ry="8.5" fill="#ec8aa0" stroke="#24302c" stroke-width="2.5"/>
+    <circle cx="27.5" cy="41" r="2.4" fill="#24302c"/><circle cx="36.5" cy="41" r="2.4" fill="#24302c"/>
+    <circle cx="22" cy="27" r="2.8" fill="#24302c"/><circle cx="42" cy="27" r="2.8" fill="#24302c"/>
+  </symbol>
+  <symbol id="an-1" viewBox="0 0 64 64"><!-- หมา -->
+    <circle cx="32" cy="34" r="23" fill="#d9a066" stroke="#24302c" stroke-width="2.5"/>
+    <ellipse cx="10" cy="30" rx="7" ry="15" fill="#8a5a2f" stroke="#24302c" stroke-width="2.5" transform="rotate(12 10 30)"/>
+    <ellipse cx="54" cy="30" rx="7" ry="15" fill="#8a5a2f" stroke="#24302c" stroke-width="2.5" transform="rotate(-12 54 30)"/>
+    <ellipse cx="32" cy="43" rx="11" ry="9" fill="#f6e3c8" stroke="#24302c" stroke-width="2.5"/>
+    <ellipse cx="32" cy="38.5" rx="4.2" ry="3.2" fill="#24302c"/>
+    <path d="M32 42v4m-5 1q5 4 10 0" fill="none" stroke="#24302c" stroke-width="2.2" stroke-linecap="round"/>
+    <circle cx="23" cy="27" r="2.8" fill="#24302c"/><circle cx="41" cy="27" r="2.8" fill="#24302c"/>
+  </symbol>
+  <symbol id="an-2" viewBox="0 0 64 64"><!-- กา -->
+    <path d="M8 44l-6 12 14-6z" fill="#2d2d38" stroke="#24302c" stroke-width="2.5" stroke-linejoin="round"/>
+    <circle cx="30" cy="34" r="23" fill="#34343f" stroke="#24302c" stroke-width="2.5"/>
+    <path d="M48 26l15 7-15 7z" fill="#f0b02a" stroke="#24302c" stroke-width="2.5" stroke-linejoin="round"/>
+    <circle cx="37" cy="26" r="6" fill="#fffaf0"/><circle cx="38.5" cy="26" r="2.8" fill="#24302c"/>
+    <path d="M14 38q10 12 22 4" fill="none" stroke="#5a5a6b" stroke-width="2.5" stroke-linecap="round"/>
+  </symbol>
+  <symbol id="an-3" viewBox="0 0 64 64"><!-- ไก่ -->
+    <path d="M22 16a5 5 0 0 1 9-3 5 5 0 0 1 9 0 5 5 0 0 1 6 6l-22 2z" fill="#e2483d" stroke="#24302c" stroke-width="2.5" stroke-linejoin="round"/>
+    <circle cx="32" cy="37" r="22" fill="#fffaf0" stroke="#24302c" stroke-width="2.5"/>
+    <path d="M26 38l6 8 6-8z" fill="#f0902a" stroke="#24302c" stroke-width="2.5" stroke-linejoin="round"/>
+    <path d="M29 47q3 8 6 0z" fill="#e2483d" stroke="#24302c" stroke-width="2.2" stroke-linejoin="round"/>
+    <circle cx="23" cy="31" r="2.8" fill="#24302c"/><circle cx="41" cy="31" r="2.8" fill="#24302c"/>
+  </symbol>
+</svg>
+
+<!-- Page background: the four animals as a faint repeating pattern (styled by .backdrop in app.css) -->
+<svg class="backdrop" aria-hidden="true">
+  <defs>
+    <pattern id="bg-animals" width="168" height="168" patternUnits="userSpaceOnUse" patternTransform="rotate(-14)">
+      <use href="#an-0" x="14" y="14" width="46" height="46"/>
+      <use href="#an-1" x="98" y="26" width="46" height="46"/>
+      <use href="#an-2" x="100" y="110" width="46" height="46"/>
+      <use href="#an-3" x="18" y="98" width="46" height="46"/>
+    </pattern>
+  </defs>
+  <rect width="100%" height="100%" fill="url(#bg-animals)"/>
+</svg>
+
+<div id="app"></div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

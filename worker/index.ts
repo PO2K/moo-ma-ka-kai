@@ -1,0 +1,388 @@
+/**
+ * ใครไม่รู้ — game server.
+ *
+ * - The Worker serves the built Svelte app (via the `assets` config) and two API routes:
+ *     POST /api/rooms            create a room, returns { code }
+ *     GET  /api/rooms/:code/ws   WebSocket into that room
+ * - Each room is one Durable Object (`Room`). It owns the whole game state,
+ *   validates every move, and sends each player a view containing only what
+ *   that player may see (own hand; the secret rule goes to the judge only).
+ */
+import { DurableObject } from "cloudflare:workers";
+import type { ClientMsg, LogEntry, Phase, View } from "../shared/protocol";
+import { RULES } from "./rules";
+
+interface Env {
+  ROOM: DurableObjectNamespace<Room>;
+}
+
+/* ------------------------------------------------------------------ */
+/* Game data                                                           */
+/* ------------------------------------------------------------------ */
+
+const ROOM_TTL_MS = 24 * 60 * 60 * 1000; // idle rooms are wiped after a day
+const MIN_HAND = 4;
+const MAX_HAND = 10;
+const MAX_PLAYERS = 12;
+
+interface RoomState {
+  code: string;
+  seq: number;                              // counter for public player ids
+  tokens: Record<string, string>;           // private device token -> public player id
+  players: Record<string, { name: string; t: number }>;
+  host: string;
+  judge: string;
+  phase: Phase;
+  round: number;
+  handSize: number;
+  used: number[];                           // rule indexes already played in this room
+  rule: number | null;                      // SECRET: only ever sent to the judge
+  order: string[];                          // turn order (everyone except the judge)
+  hands: Record<string, string[]>;          // SECRET: each hand goes to its owner only
+  pile: string[];                           // accepted cards, oldest first
+  log: LogEntry[];
+  turn: number;                             // index into `order`
+  pending: { u: string; c: string } | null; // card waiting for the judge
+  winner: string | null;
+  reveal: string | null;                    // rule text, public once the round ends
+}
+
+/** Card ids are three digits: animal (0-3), colour (0-2), number (1-6). */
+function fullDeck(): string[] {
+  const deck: string[] = [];
+  for (let a = 0; a < 4; a++) for (let c = 0; c < 3; c++) for (let n = 1; n <= 6; n++) deck.push(`${a}${c}${n}`);
+  return deck;
+}
+
+function shuffle<T>(arr: T[]): T[] {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+/** An error whose message is safe to show to the player. */
+class GameError extends Error {}
+
+/* ------------------------------------------------------------------ */
+/* Worker: routing                                                     */
+/* ------------------------------------------------------------------ */
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+
+    // Create a room under a free 4-digit code.
+    if (url.pathname === "/api/rooms" && request.method === "POST") {
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const code = String(1000 + Math.floor(Math.random() * 9000));
+        const room = env.ROOM.get(env.ROOM.idFromName(code));
+        if (await room.create(code)) return Response.json({ code });
+      }
+      return Response.json({ error: "no free room code" }, { status: 503 });
+    }
+
+    // WebSocket into an existing room.
+    const match = url.pathname.match(/^\/api\/rooms\/(\d{4})\/ws$/);
+    if (match) {
+      if (request.headers.get("Upgrade") !== "websocket") return new Response("Expected WebSocket", { status: 426 });
+      return env.ROOM.get(env.ROOM.idFromName(match[1])).fetch(request);
+    }
+
+    return new Response("Not found", { status: 404 });
+  },
+} satisfies ExportedHandler<Env>;
+
+/* ------------------------------------------------------------------ */
+/* Durable Object: one room                                            */
+/* ------------------------------------------------------------------ */
+
+export class Room extends DurableObject<Env> {
+  private s: RoomState | null = null;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    // Load saved state before handling anything (also after waking from hibernation).
+    ctx.blockConcurrencyWhile(async () => {
+      this.s = (await ctx.storage.get<RoomState>("state")) ?? null;
+    });
+  }
+
+  /** Called by the Worker. Returns false if this code is already in use. */
+  async create(code: string): Promise<boolean> {
+    if (this.s) return false;
+    this.s = {
+      code, seq: 0, tokens: {}, players: {}, host: "", judge: "",
+      phase: "lobby", round: 0, handSize: 7, used: [], rule: null,
+      order: [], hands: {}, pile: [], log: [], turn: 0, pending: null, winner: null, reveal: null,
+    };
+    await this.save();
+    return true;
+  }
+
+  /** Accept a WebSocket. The client identifies itself with a `hello` message. */
+  async fetch(_request: Request): Promise<Response> {
+    const { 0: client, 1: server } = new WebSocketPair();
+    this.ctx.acceptWebSocket(server); // hibernation API: no charge while everyone is idle
+    if (!this.s) {
+      server.send(JSON.stringify({ t: "error", code: "notfound" }));
+      server.close(4004, "notfound");
+    }
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer): Promise<void> {
+    if (!this.s || typeof raw !== "string") return;
+    let msg: ClientMsg;
+    try { msg = JSON.parse(raw); } catch { return; }
+
+    try {
+      if (msg.t === "hello") {
+        this.hello(ws, String(msg.token || ""), String(msg.name || ""));
+      } else {
+        const pid = (ws.deserializeAttachment() as { pid?: string } | null)?.pid;
+        if (!pid) return; // not identified yet
+        this.apply(pid, msg, ws);
+      }
+      await this.save();
+      this.broadcast();
+    } catch (e) {
+      if (e instanceof GameError) ws.send(JSON.stringify({ t: "error", m: e.message }));
+      else throw e;
+    }
+  }
+
+  async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {
+    try { ws.close(code, reason); } catch { /* already closed */ }
+    this.broadcast(ws);
+  }
+
+  async webSocketError(ws: WebSocket): Promise<void> {
+    this.broadcast(ws);
+  }
+
+  /** Wipe the room after a day without activity so its code can be reused. */
+  async alarm(): Promise<void> {
+    if (this.ctx.getWebSockets().length > 0) {
+      await this.ctx.storage.setAlarm(Date.now() + ROOM_TTL_MS);
+      return;
+    }
+    await this.ctx.storage.deleteAll();
+    this.s = null;
+  }
+
+  /* ---------- joining ---------- */
+
+  private hello(ws: WebSocket, token: string, rawName: string): void {
+    const s = this.s!;
+    const name = rawName.trim().slice(0, 16);
+    if (token.length < 16 || !name) throw new GameError("ใส่ชื่อเล่นก่อนเข้าห้อง");
+
+    let pid = s.tokens[token];
+    if (!pid) {
+      if (Object.keys(s.players).length >= MAX_PLAYERS) throw new GameError("ห้องนี้เต็มแล้ว");
+      pid = "p" + ++s.seq;
+      s.tokens[token] = pid;
+    }
+    ws.serializeAttachment({ pid }); // survives hibernation
+
+    if (s.players[pid]) s.players[pid].name = name;
+    else s.players[pid] = { name, t: Date.now() };
+
+    // First person in becomes host and default judge.
+    if (!s.players[s.host]) s.host = pid;
+    if (!s.players[s.judge]) s.judge = s.host;
+  }
+
+  /* ---------- game actions ---------- */
+
+  private apply(pid: string, msg: Exclude<ClientMsg, { t: "hello" }>, ws: WebSocket): void {
+    const s = this.s!;
+    const isHost = pid === s.host;
+    const isJudge = pid === s.judge;
+    const need = (ok: boolean, why: string) => { if (!ok) throw new GameError(why); };
+
+    switch (msg.t) {
+      case "judge": // host picks who knows the rule
+        need(isHost && s.phase === "lobby", "เฉพาะหัวห้องเลือกคนรู้กฎได้");
+        need(!!s.players[msg.id], "ไม่พบผู้เล่นคนนี้");
+        s.judge = msg.id;
+        break;
+
+      case "size":
+        need(isHost && s.phase === "lobby", "เฉพาะหัวห้องปรับจำนวนไพ่ได้");
+        s.handSize = Math.max(MIN_HAND, Math.min(MAX_HAND, Math.round(Number(msg.n)) || 7));
+        break;
+
+      case "start":
+        need(isHost && s.phase === "lobby", "เฉพาะหัวห้องเริ่มรอบได้");
+        this.deal();
+        break;
+
+      case "play": { // current player puts a card forward
+        need(s.phase === "play" && !s.pending, "ยังลงไพ่ไม่ได้ตอนนี้");
+        need(s.order[s.turn] === pid, "ยังไม่ถึงตาคุณ");
+        need((s.hands[pid] || []).includes(msg.c), "ไพ่ใบนี้ไม่อยู่ในมือ");
+        s.pending = { u: pid, c: msg.c };
+        break;
+      }
+
+      case "verdict": { // judge accepts or rejects the pending card
+        need(isJudge && s.phase === "play" && !!s.pending, "ยังไม่มีไพ่ให้ตัดสิน");
+        const { u, c } = s.pending!;
+        const ok = !!msg.ok;
+        s.log = [...s.log, { u, c, ok }].slice(-30);
+        s.pending = null;
+        if (ok) {
+          s.hands[u] = s.hands[u].filter((x) => x !== c);
+          s.pile.push(c);
+          if (s.hands[u].length === 0) { this.finish(u); break; }
+        } // rejected: the card never left the hand
+        s.turn = (s.turn + 1) % s.order.length;
+        break;
+      }
+
+      case "skip":
+        need((isJudge || isHost) && s.phase === "play", "ข้ามตาไม่ได้");
+        s.pending = null;
+        s.turn = (s.turn + 1) % s.order.length;
+        break;
+
+      case "reroll": // judge may swap the rule until the first card is played
+        need(isJudge && s.phase === "play" && s.log.length === 0 && !s.pending, "เปลี่ยนโจทย์ไม่ได้แล้ว");
+        s.rule = this.drawRule(s.rule);
+        break;
+
+      case "end": // judge stops the round early and reveals the rule
+        need(isJudge && s.phase === "play", "เฉพาะคนรู้กฎจบรอบได้");
+        this.finish(null);
+        break;
+
+      case "lobby": { // host returns everyone to the lobby; judge seat moves on
+        need(isHost && s.phase !== "lobby", "เฉพาะหัวห้องเริ่มรอบใหม่ได้");
+        const ids = this.sortedIds();
+        s.judge = ids[(ids.indexOf(s.judge) + 1) % ids.length] ?? s.host;
+        s.phase = "lobby";
+        s.pending = null;
+        s.rule = null;
+        break;
+      }
+
+      case "claimHost": // anyone may take over if the host has dropped
+        need(!this.online().has(s.host), "หัวห้องยังอยู่ในห้อง");
+        s.host = pid;
+        break;
+
+      case "leave":
+        if (s.phase === "lobby") {
+          delete s.players[pid];
+          const ids = this.sortedIds();
+          if (!s.players[s.host]) s.host = ids[0] ?? "";
+          if (!s.players[s.judge]) s.judge = s.host;
+        }
+        ws.serializeAttachment(null);
+        ws.close(1000, "left");
+        break;
+
+      default:
+        throw new GameError("คำสั่งไม่ถูกต้อง");
+    }
+  }
+
+  /** Start a round: shuffle, deal, pick a secret rule. The judge holds no cards. */
+  private deal(): void {
+    const s = this.s!;
+    const ids = this.sortedIds();
+    if (!s.players[s.judge]) s.judge = s.host;
+    const order = ids.filter((id) => id !== s.judge);
+    if (order.length < 1) throw new GameError("ต้องมีคนเล่นอย่างน้อย 1 คนนอกจากคนรู้กฎ");
+
+    const deck = shuffle(fullDeck());
+    const starter = deck.pop()!;
+    const size = Math.min(s.handSize, Math.floor(deck.length / order.length));
+    s.hands = {};
+    for (const id of order) s.hands[id] = deck.splice(0, size);
+
+    s.round += 1;
+    s.order = order;
+    s.turn = s.round % order.length; // rotate who starts
+    s.pile = [starter];
+    s.log = [];
+    s.pending = null;
+    s.winner = null;
+    s.reveal = null;
+    s.rule = this.drawRule(null);
+    s.phase = "play";
+  }
+
+  private drawRule(avoid: number | null): number {
+    const s = this.s!;
+    let pool = RULES.map((_, i) => i).filter((i) => !s.used.includes(i) && i !== avoid);
+    if (!pool.length) pool = RULES.map((_, i) => i).filter((i) => i !== avoid);
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+
+  private finish(winner: string | null): void {
+    const s = this.s!;
+    s.phase = "end";
+    s.pending = null;
+    s.winner = winner;
+    if (s.rule !== null) {
+      s.reveal = RULES[s.rule].t;
+      s.used = [...s.used, s.rule].slice(-24);
+    }
+  }
+
+  /* ---------- plumbing ---------- */
+
+  private sortedIds(): string[] {
+    const p = this.s!.players;
+    return Object.keys(p).sort((a, b) => p[a].t - p[b].t);
+  }
+
+  /** Player ids with at least one open socket. */
+  private online(except?: WebSocket): Set<string> {
+    const set = new Set<string>();
+    for (const ws of this.ctx.getWebSockets()) {
+      if (ws === except || ws.readyState !== WebSocket.OPEN) continue;
+      const pid = (ws.deserializeAttachment() as { pid?: string } | null)?.pid;
+      if (pid) set.add(pid);
+    }
+    return set;
+  }
+
+  /** What one player is allowed to see. */
+  private viewFor(pid: string, online: Set<string>): View {
+    const s = this.s!;
+    const counts: Record<string, number> = {};
+    for (const id of s.order) counts[id] = (s.hands[id] || []).length;
+    const isJudge = pid === s.judge;
+    return {
+      code: s.code, me: pid, host: s.host, judge: s.judge, phase: s.phase, round: s.round, handSize: s.handSize,
+      players: this.sortedIds().map((id) => ({ id, name: s.players[id].name, on: online.has(id) })),
+      order: s.order, counts, turn: s.turn, pile: s.pile, log: s.log, pending: s.pending,
+      winner: s.winner, reveal: s.reveal,
+      hand: s.hands[pid] || [],
+      rule: isJudge && s.phase === "play" && s.rule !== null ? RULES[s.rule] : null,
+      fresh: s.log.length === 0 && !s.pending,
+    };
+  }
+
+  /** Send every connected player their own view. */
+  private broadcast(except?: WebSocket): void {
+    if (!this.s) return;
+    const online = this.online(except);
+    for (const ws of this.ctx.getWebSockets()) {
+      if (ws === except) continue;
+      const pid = (ws.deserializeAttachment() as { pid?: string } | null)?.pid;
+      if (!pid) continue;
+      try { ws.send(JSON.stringify({ t: "state", s: this.viewFor(pid, online) })); } catch { /* socket is closing */ }
+    }
+  }
+
+  private async save(): Promise<void> {
+    await this.ctx.storage.put("state", this.s);
+    await this.ctx.storage.setAlarm(Date.now() + ROOM_TTL_MS);
+  }
+}

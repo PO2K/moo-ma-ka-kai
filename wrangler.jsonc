@@ -1,0 +1,15 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "krai-mai-ru",
+  "main": "worker/index.ts",
+  "compatibility_date": "2025-04-10",
+
+  // The built Svelte app. Requests that match no file fall through to the Worker.
+  "assets": { "directory": "./dist" },
+
+  // One Durable Object per room. SQLite-backed, which is what the Workers Free plan supports.
+  "durable_objects": {
+    "bindings": [{ "name": "ROOM", "class_name": "Room" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }]
+}
