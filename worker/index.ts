@@ -9,8 +9,8 @@
  *   that player may see (own hand; the secret rule goes to the judge only).
  */
 import { DurableObject } from "cloudflare:workers";
-import type { ClientMsg, LogEntry, Phase, View } from "../shared/protocol";
-import { RULES } from "./rules";
+import type { ClientMsg, LogEntry, Pending, Phase, View } from "../shared/protocol";
+import { RULES, checkRun } from "./rules";
 
 interface Env {
   ROOM: DurableObjectNamespace<Room>;
@@ -24,6 +24,8 @@ const ROOM_TTL_MS = 24 * 60 * 60 * 1000; // idle rooms are wiped after a day
 const MIN_HAND = 4;
 const MAX_HAND = 10;
 const MAX_PLAYERS = 12;
+/** When the draw pile runs dry, this many top cards stay on the table; the rest are reshuffled. */
+const PILE_KEEP = 5;
 
 interface RoomState {
   code: string;
@@ -40,9 +42,11 @@ interface RoomState {
   order: string[];                          // turn order (everyone except the judge)
   hands: Record<string, string[]>;          // SECRET: each hand goes to its owner only
   pile: string[];                           // accepted cards, oldest first
+  deck: string[];                           // SECRET: draw pile
+  discard: string[];                        // hands thrown away after a challenge (face down)
   log: LogEntry[];
   turn: number;                             // index into `order`
-  pending: { u: string; c: string } | null; // card waiting for the judge
+  pending: Pending | null;                  // cards or a challenge waiting for the judge
   winner: string | null;
   reveal: string | null;                    // rule text, public once the round ends
 }
@@ -106,6 +110,13 @@ export class Room extends DurableObject<Env> {
     // Load saved state before handling anything (also after waking from hibernation).
     ctx.blockConcurrencyWhile(async () => {
       this.s = (await ctx.storage.get<RoomState>("state")) ?? null;
+      // Rooms saved before the draw pile existed: drop anything in the old shape.
+      if (this.s && !this.s.deck) {
+        this.s.deck = [];
+        this.s.discard = [];
+        this.s.pending = null;
+        this.s.log = [];
+      }
     });
   }
 
@@ -115,7 +126,7 @@ export class Room extends DurableObject<Env> {
     this.s = {
       code, seq: 0, tokens: {}, players: {}, host: "", judge: "",
       phase: "lobby", round: 0, handSize: 7, used: [], rule: null,
-      order: [], hands: {}, pile: [], log: [], turn: 0, pending: null, winner: null, reveal: null,
+      order: [], hands: {}, pile: [], deck: [], discard: [], log: [], turn: 0, pending: null, winner: null, reveal: null,
     };
     await this.save();
     return true;
@@ -220,33 +231,76 @@ export class Room extends DurableObject<Env> {
         this.deal();
         break;
 
-      case "play": { // current player puts a card forward
+      case "play": { // current player puts one or more cards forward, in order
         need(s.phase === "play" && !s.pending, "ยังลงไพ่ไม่ได้ตอนนี้");
         need(s.order[s.turn] === pid, "ยังไม่ถึงตาคุณ");
-        need((s.hands[pid] || []).includes(msg.c), "ไพ่ใบนี้ไม่อยู่ในมือ");
-        s.pending = { u: pid, c: msg.c };
+        const hand = s.hands[pid] || [];
+        const cards = Array.isArray(msg.c) ? msg.c.map(String) : [];
+        need(cards.length >= 1, "เลือกไพ่อย่างน้อย 1 ใบ");
+        need(new Set(cards).size === cards.length && cards.every((c) => hand.includes(c)), "ไพ่ใบนี้ไม่อยู่ในมือ");
+        s.pending = { u: pid, k: "play", c: cards, re: 0 };
         break;
       }
 
-      case "verdict": { // judge accepts or rejects the pending card
-        need(isJudge && s.phase === "play" && !!s.pending, "ยังไม่มีไพ่ให้ตัดสิน");
+      case "verdict": { // judge passes or fails the whole run of pending cards
+        need(isJudge && s.phase === "play" && s.pending?.k === "play", "ยังไม่มีไพ่ให้ตัดสิน");
         const { u, c } = s.pending!;
         const ok = !!msg.ok;
-        s.log = [...s.log, { u, c, ok }].slice(-30);
+        this.addLog({ u, k: "play", c, ok });
         s.pending = null;
         if (ok) {
-          s.hands[u] = s.hands[u].filter((x) => x !== c);
-          s.pile.push(c);
+          s.hands[u] = s.hands[u].filter((x) => !c.includes(x));
+          s.pile.push(...c);
           if (s.hands[u].length === 0) { this.finish(u); break; }
-        } // rejected: the card never left the hand
-        s.turn = (s.turn + 1) % s.order.length;
+        } // failed: none of the cards ever left the hand
+        this.nextTurn();
+        break;
+      }
+
+      case "challenge": { // current player claims none of their cards fits
+        need(s.phase === "play" && !s.pending, "ยังท้าไม่ได้ตอนนี้");
+        need(s.order[s.turn] === pid, "ยังไม่ถึงตาคุณ");
+        s.pending = { u: pid, k: "challenge", c: [], re: 0 }; // the hand itself goes to the judge only (see viewFor)
+        break;
+      }
+
+      case "resolve": { // judge answers a challenge
+        need(isJudge && s.phase === "play" && s.pending?.k === "challenge", "ยังไม่มีการท้าให้ตัดสิน");
+        const { u, re } = s.pending!;
+        const hand = s.hands[u] || [];
+        const n = hand.length;
+        if (msg.c === null || msg.c === undefined) {
+          // Nothing fits: throw the hand away, draw the same number again, and show the judge the new hand.
+          // The challenge stays open until a hand has a card that fits.
+          s.discard.push(...hand);
+          s.hands[u] = this.draw(n);
+          s.pending = { u, k: "challenge", c: [], re: re + 1 };
+          break;
+        }
+        const card = String(msg.c);
+        need(hand.includes(card), "ไพ่ใบนี้ไม่อยู่ในมือของคนท้า");
+        s.pending = null;
+        s.pile.push(card);
+        const rest = hand.filter((x) => x !== card);
+        if (re > 0) {
+          // The player was right and has redrawn: the judge plays the fitting card, the rest stays. No penalty.
+          this.addLog({ u, k: "challenge", c: [card], ok: true });
+          s.hands[u] = rest;
+          if (rest.length === 0) { this.finish(u); break; }
+        } else {
+          // The player was wrong: the judge plays the fitting card, the rest is thrown away, and they draw one extra.
+          this.addLog({ u, k: "challenge", c: [card], ok: false });
+          s.discard.push(...rest);
+          s.hands[u] = this.draw(n + 1);
+        }
+        this.nextTurn();
         break;
       }
 
       case "skip":
         need((isJudge || isHost) && s.phase === "play", "ข้ามตาไม่ได้");
-        s.pending = null;
-        s.turn = (s.turn + 1) % s.order.length;
+        s.pending = null; // pending cards and a challenged hand never left the player's hand
+        this.nextTurn();
         break;
 
       case "reroll": // judge may swap the rule until the first card is played
@@ -308,12 +362,46 @@ export class Room extends DurableObject<Env> {
     s.order = order;
     s.turn = s.round % order.length; // rotate who starts
     s.pile = [starter];
+    s.deck = deck;
+    s.discard = [];
     s.log = [];
     s.pending = null;
     s.winner = null;
     s.reveal = null;
     s.rule = this.drawRule(null);
     s.phase = "play";
+  }
+
+  private nextTurn(): void {
+    const s = this.s!;
+    s.turn = (s.turn + 1) % s.order.length;
+  }
+
+  private addLog(entry: LogEntry): void {
+    const s = this.s!;
+    s.log = [...s.log, entry].slice(-30);
+  }
+
+  /**
+   * Take up to `n` cards from the draw pile. When it runs dry, reshuffle the
+   * discards, then the table pile below its top few cards. May return fewer
+   * than `n` if every card is already in someone's hand.
+   */
+  private draw(n: number): string[] {
+    const s = this.s!;
+    const out: string[] = [];
+    while (out.length < n) {
+      if (!s.deck.length) {
+        if (s.discard.length) {
+          s.deck = shuffle(s.discard);
+          s.discard = [];
+        } else if (s.pile.length > PILE_KEEP) {
+          s.deck = shuffle(s.pile.splice(0, s.pile.length - PILE_KEEP));
+        } else break;
+      }
+      out.push(s.deck.pop()!);
+    }
+    return out;
   }
 
   private drawRule(avoid: number | null): number {
@@ -362,11 +450,26 @@ export class Room extends DurableObject<Env> {
       code: s.code, me: pid, host: s.host, judge: s.judge, phase: s.phase, round: s.round, handSize: s.handSize,
       players: this.sortedIds().map((id) => ({ id, name: s.players[id].name, on: online.has(id) })),
       order: s.order, counts, turn: s.turn, pile: s.pile, log: s.log, pending: s.pending,
+      deck: s.deck.length,
+      // A challenger's hand is shown to the judge alone, and only until the challenge is answered.
+      shown: isJudge && s.phase === "play" && s.pending?.k === "challenge" ? s.hands[s.pending.u] || [] : [],
       winner: s.winner, reveal: s.reveal,
       hand: s.hands[pid] || [],
-      rule: isJudge && s.phase === "play" && s.rule !== null ? RULES[s.rule] : null,
+      auto: isJudge ? this.autoCheck() : null,
+      rule: isJudge && s.phase === "play" && s.rule !== null ? { at: RULES[s.rule].at, t: RULES[s.rule].t } : null,
       fresh: s.log.length === 0 && !s.pending,
     };
+  }
+
+  /** The server's own reading of the secret rule for whatever is pending (see `View.auto`). */
+  private autoCheck(): boolean[] | null {
+    const s = this.s!;
+    if (s.phase !== "play" || s.rule === null || !s.pending) return null;
+    const rule = RULES[s.rule];
+    if (s.pending.k === "play") return checkRun(rule, s.pile, s.pending.c);
+    // Challenge: each card in the hand is tried on its own as the next card.
+    const fits = (s.hands[s.pending.u] || []).map((c) => checkRun(rule, s.pile, [c]));
+    return fits.every((r) => r !== null) ? fits.map((r) => r![0]) : null;
   }
 
   /** Send every connected player their own view. */

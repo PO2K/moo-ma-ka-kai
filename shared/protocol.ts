@@ -5,9 +5,9 @@
 
 export type Phase = 'lobby' | 'play' | 'end';
 
-/** `at` tells the judge where to look: at the card, or at the person playing it. */
+/** A secret rule. Every rule is about the cards only, never about the person playing. */
 export interface Rule {
-  at: 'card' | 'person';
+  at: 'card';
   t: string;
 }
 
@@ -20,8 +20,25 @@ export interface PlayerInfo {
 
 export interface LogEntry {
   u: string; // player id
-  c: string; // card id
+  /** 'play': cards put forward, in order. 'challenge': the "I have no playable card" claim. */
+  k: 'play' | 'challenge';
+  /** play: the cards, in order. challenge: the one card the judge played for them (empty if none fits). */
+  c: string[];
+  /** play: every card passed. challenge: the claim was right (no card in the original hand fit). */
   ok: boolean;
+}
+
+/**
+ * Something waiting for the judge.
+ * - 'play': one or more cards in order; all must pass or all go back to the hand.
+ * - 'challenge': the player claims no card fits; `c` is empty (the hand goes to the judge only, as `shown`).
+ */
+export interface Pending {
+  u: string;
+  k: 'play' | 'challenge';
+  c: string[];
+  /** challenge: how many times the hand has been thrown away and redrawn because nothing fit. */
+  re: number;
 }
 
 /** What the server sends one player: the public state plus only that player's secrets. */
@@ -43,8 +60,20 @@ export interface View {
   /** Accepted cards, oldest first. */
   pile: string[];
   log: LogEntry[];
-  /** Card waiting for the judge's verdict. */
-  pending: { u: string; c: string } | null;
+  /** Cards (or a challenge) waiting for the judge. */
+  pending: Pending | null;
+  /** Cards left in the draw pile. */
+  deck: number;
+  /** The challenger's hand — non-empty only in the judge's view while a challenge is pending. */
+  shown: string[];
+  /**
+   * The server's own check of the secret rule, to catch a slip by the judge. Judge's view only;
+   * null for everyone else, when nothing is pending, or when the rule has no checker.
+   * - pending play: one result per pending card, in order.
+   * - pending challenge: one result per card in `shown` (true = that card fits).
+   * The judge still has the final say.
+   */
+  auto: boolean[] | null;
   winner: string | null;
   /** Rule text, public once the round ends. */
   reveal: string | null;
@@ -61,8 +90,13 @@ export type ClientMsg =
   | { t: 'judge'; id: string }
   | { t: 'size'; n: number }
   | { t: 'start' }
-  | { t: 'play'; c: string }
+  /** Put forward one or more cards, in the order they should be checked. */
+  | { t: 'play'; c: string[] }
   | { t: 'verdict'; ok: boolean }
+  /** "None of my cards fits": hand the whole hand to the judge. */
+  | { t: 'challenge' }
+  /** Judge answers a challenge: the card that does fit, or null if nothing fits (the hand is redrawn and shown again). */
+  | { t: 'resolve'; c: string | null }
   | { t: 'skip' }
   | { t: 'reroll' }
   | { t: 'end' }

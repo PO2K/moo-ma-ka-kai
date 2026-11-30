@@ -56,7 +56,7 @@ export class TableScene {
   private chalkCircle!: Mesh;
 
   private view: View | null = null;
-  private sel: string | null = null;
+  private sel: string[] = [];
   private seats: Seat[] = [];
   private frame = 0;
   private lastTime = 0;
@@ -91,7 +91,7 @@ export class TableScene {
   }
 
   /** Show a new game view and/or selection. */
-  update(view: View, sel: string | null): void {
+  update(view: View, sel: string[]): void {
     this.view = view;
     this.sel = sel;
     this.apply();
@@ -234,7 +234,9 @@ export class TableScene {
     for (const [key, obj] of this.cards) {
       if (seen.has(key) || obj.dying) continue;
       // A rejected card goes back to the opponent who played it; anything else just leaves.
-      const seat = obj.zone === 'pending' ? this.seats.find((s) => s.id === obj.owner) : undefined;
+      // (A long accepted run can push its first cards past the visible pile: those are not rejected.)
+      const rejected = obj.zone === 'pending' && !this.view?.pile.includes(key.slice(2));
+      const seat = rejected ? this.seats.find((s) => s.id === obj.owner) : undefined;
       if (seat) {
         obj.target = seatPose(seat, this.camera.aspect);
         obj.bob = false;

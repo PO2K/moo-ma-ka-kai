@@ -7,7 +7,7 @@
   The ledge at the bottom holds the status line and the buttons for your role.
 -->
 <script lang="ts">
-  import type { View } from '../../shared/protocol';
+  import type { LogEntry, View } from '../../shared/protocol';
   import Card from '../lib/Card.svelte';
   import MiniCard from '../lib/MiniCard.svelte';
   import { cardLabel } from '../lib/cards';
@@ -20,18 +20,54 @@
   const iJudge = $derived(room.judge === room.me);
   const iPlay = $derived(room.order.includes(room.me));
   const pending = $derived(room.pending);
+  /** A "no playable card" claim is waiting for the judge. */
+  const challenge = $derived(pending?.k === 'challenge' ? pending : null);
   /** It is my turn and nothing is waiting for a verdict. */
   const canPick = $derived(turnId === room.me && !pending);
   const recentPile = $derived(room.pile.slice(-5));
   const recentLog = $derived(room.log.slice(-6).reverse());
 
   const status = $derived(
-    iJudge ? (pending ? `${nameOf(pending.u)} ลง ${cardLabel(pending.c)}` : `รอ ${nameOf(turnId)} ลงไพ่`)
+    iJudge ? (
+      challenge ? (challenge.re ? `${nameOf(challenge.u)} จั่วมือใหม่แล้ว เลือกใบที่ลงได้ให้ 1 ใบ` : `${nameOf(challenge.u)} บอกว่าไม่มีใบลงได้ เลือกใบที่ลงได้ให้ 1 ใบ`)
+      : pending ? `${nameOf(pending.u)} ลง ${pending.c.map(cardLabel).join(' → ')}`
+      : `รอ ${nameOf(turnId)} ลงไพ่`)
     : !iPlay ? 'รอบนี้เริ่มไปแล้ว คุณจะได้เล่นรอบถัดไป'
-    : pending?.u === room.me ? 'รอคนรู้กฎตัดสิน'
-    : canPick ? 'ตาคุณแล้ว เลือกไพ่ 1 ใบ'
+    : pending?.u === room.me ? (challenge ? (challenge.re ? 'ไม่มีใบลงได้จริง ได้มือใหม่แล้ว รอคนรู้กฎเลือกใบลงให้' : 'ยื่นไพ่ทั้งมือให้คนรู้กฎแล้ว รอตัดสิน') : 'รอคนรู้กฎตัดสิน')
+    : challenge ? (challenge.re ? `${nameOf(challenge.u)} ไม่มีใบลงได้จริง จั่วมือใหม่แล้ว ${challenge.re} ครั้ง` : `${nameOf(challenge.u)} บอกว่าไม่มีใบลงได้ รอคนรู้กฎดูไพ่`)
+    : canPick ? 'ตาคุณแล้ว แตะไพ่ตามลำดับที่จะลง กี่ใบก็ได้'
     : `ตาของ ${nameOf(turnId)}`,
   );
+
+  /* ---------- The server's own check of the rule, shown to the judge only ---------- */
+
+  const auto = $derived(iJudge ? room.auto : null);
+  /** Pending run: position (from 1) of the first card that breaks the rule, 0 if every card passes. */
+  const firstBad = $derived(auto && pending?.k === 'play' ? auto.indexOf(false) + 1 : 0);
+  /** Challenge: the cards in the shown hand that do fit. */
+  const fitting = $derived(auto && challenge ? room.shown.filter((_, i) => auto[i]) : []);
+  const autoNote = $derived(
+    !auto || !pending ? ''
+    : challenge ? (fitting.length ? `ระบบตรวจ: มี ${fitting.length} ใบลงได้` : 'ระบบตรวจ: ไม่มีใบลงได้')
+    : !firstBad ? (pending.c.length > 1 ? 'ระบบตรวจ: ผ่านทุกใบ' : 'ระบบตรวจ: ผ่าน')
+    : pending.c.length > 1 ? `ระบบตรวจ: ไม่ผ่านที่ใบที่ ${firstBad} (${cardLabel(pending.c[firstBad - 1])})`
+    : 'ระบบตรวจ: ไม่ผ่าน',
+  );
+
+  /** Ask before sending a verdict that disagrees with the check. The judge keeps the final say. */
+  function sure(agrees: boolean): boolean {
+    return !auto || agrees || confirm(`${autoNote}\nไม่ตรงกับที่คุณกด ยืนยันตามที่กดใช่ไหม`);
+  }
+
+  function verdict(ok: boolean) {
+    if (sure(ok === !firstBad)) send({ t: 'verdict', ok });
+  }
+
+  /** What a log entry (or the verdict stamp) says about the outcome. */
+  function outcome(e: LogEntry): string {
+    if (e.k === 'challenge') return e.ok ? 'ไม่มีใบลงได้จริง จั่วมือใหม่' : 'มีใบลงได้ จั่วเพิ่ม 1';
+    return e.ok ? 'ผ่าน' : 'ไม่ผ่าน';
+  }
 
   /* ---------- 2D / 3D switch (remembered per device) ---------- */
 
@@ -57,7 +93,7 @@
     const now = !!room.pending;
     const last = room.log.at(-1);
     if (hadPending && !now && last) {
-      stamp = { ok: last.ok, text: `${nameOf(last.u)} ${last.ok ? 'ผ่าน' : 'ไม่ผ่าน'}` };
+      stamp = { ok: last.ok, text: `${nameOf(last.u)} ${outcome(last)}` };
       clearTimeout(stampTimer);
       stampTimer = setTimeout(() => (stamp = null), 1600);
     }
@@ -66,14 +102,36 @@
 
   /* ---------- Actions ---------- */
 
+  /** Tap to add a card to the end of the run; tap again to take it out. */
   function pick(card: string) {
-    if (canPick) game.sel = game.sel === card ? null : card;
+    if (!canPick) return;
+    game.sel = game.sel.includes(card) ? game.sel.filter((c) => c !== card) : [...game.sel, card];
   }
 
   function play() {
-    if (!game.sel) return;
+    if (!game.sel.length) return;
     send({ t: 'play', c: game.sel });
-    game.sel = null;
+    game.sel = [];
+  }
+
+  function challengeJudge() {
+    if (!confirm('ยื่นไพ่ทั้งมือให้คนรู้กฎดูใช่ไหม ถ้ามีใบลงได้ คุณจะได้มือใหม่และจั่วเพิ่ม 1 ใบ ถ้าไม่มีจริง จะได้จั่วมือใหม่จนมีใบลงได้')) return;
+    send({ t: 'challenge' });
+    game.sel = [];
+  }
+
+  /* ---------- Judge answering a challenge ---------- */
+
+  /** Card from the challenger's hand that the judge will play for them. */
+  let fit = $state<string | null>(null);
+  $effect(() => {
+    if (fit && !room.shown.includes(fit)) fit = null;
+  });
+
+  function resolve(card: string | null) {
+    if (!sure(card === null ? fitting.length === 0 : fitting.includes(card))) return;
+    send({ t: 'resolve', c: card });
+    fit = null;
   }
 
   function endRound() {
@@ -89,7 +147,7 @@
 {#snippet slate()}
   {#if iJudge && room.rule}
     <div class="slate">
-      <p class="where">{room.rule.at === 'card' ? 'โจทย์ลับ ดูที่ไพ่ที่ลง' : 'โจทย์ลับ ดูที่คนลงไพ่'}</p>
+      <p class="where">โจทย์ลับ ดูที่ไพ่ที่ลง</p>
       <p class="rule">{room.rule.t}</p>
       <div class="row tools">
         {#if room.fresh}
@@ -137,7 +195,7 @@
     {#if iPlay}
       <div class="sr-only">
         {#each room.hand as c (c)}
-          <button aria-pressed={game.sel === c} disabled={!canPick} onclick={() => pick(c)}>{cardLabel(c)}</button>
+          <button aria-pressed={game.sel.includes(c)} disabled={!canPick} onclick={() => pick(c)}>{cardLabel(c)}</button>
         {/each}
       </div>
     {/if}
@@ -149,6 +207,7 @@
       <!-- Everyone's card count; the current turn is highlighted. -->
       <div class="chips">
         <span class="chip judge">{nameOf(room.judge)} รู้กฎ</span>
+        <span class="chip">กองจั่ว<b>{room.deck}</b></span>
         {#each room.order as id (id)}
           <span class="chip" class:turn={id === turnId}>
             {nameOf(id)}{id === room.me ? ' (คุณ)' : ''}<b>{room.counts[id] ?? 0}</b>
@@ -168,10 +227,25 @@
         </div>
       </div>
 
-      {#if pending}
+      {#if challenge}
         <div class="pending">
-          <Card id={pending.c} />
-          <p>{nameOf(pending.u)} ลงใบนี้ รอคนรู้กฎตัดสิน</p>
+          <p>
+            {nameOf(challenge.u)}
+            {challenge.re ? `ไม่มีใบลงได้จริง จั่วมือใหม่แล้ว ${challenge.re} ครั้ง` : 'บอกว่าไม่มีใบลงได้'}
+            คนรู้กฎกำลังดูไพ่ทั้งมือ
+          </p>
+        </div>
+      {:else if pending}
+        <div class="pending">
+          <div class="run">
+            {#each pending.c as c (c)}
+              <Card id={c} size={pending.c.length > 1 ? 'sm' : 'md'} />
+            {/each}
+          </div>
+          <p>
+            {nameOf(pending.u)} ลง{pending.c.length > 1 ? `${pending.c.length} ใบ เรียงจากซ้ายไปขวา` : 'ใบนี้'}
+            รอคนรู้กฎตัดสิน
+          </p>
         </div>
       {/if}
 
@@ -182,8 +256,11 @@
             {#each recentLog as entry}
               <li>
                 <span class="who">{nameOf(entry.u)}</span>
-                <MiniCard id={entry.c} />
-                <span class={entry.ok ? 'v-ok' : 'v-no'}>{entry.ok ? 'ผ่าน' : 'ไม่ผ่าน'}</span>
+                <span class="cards">
+                  {#if entry.k === 'challenge'}<span class="dim">ท้า</span>{/if}
+                  {#each entry.c as c (c)}<MiniCard id={c} />{/each}
+                </span>
+                <span class={entry.ok ? 'v-ok' : 'v-no'}>{outcome(entry)}</span>
               </li>
             {/each}
           </ul>
@@ -198,23 +275,55 @@
 <!-- ============ Ledge: status and the buttons for your role ============ -->
 <footer class="ledge">
   <p class="status">{status}</p>
+  {#if autoNote}<p class="auto">{autoNote}</p>{/if}
 
-  {#if iJudge}
+  {#if iJudge && challenge}
+    <!-- The challenger's whole hand, visible to the judge only. -->
+    <div class="hand">
+      {#each room.shown as c (c)}
+        <div class="shown">
+          <Card id={c} selected={fit === c} onclick={() => (fit = fit === c ? null : c)} />
+          {#if auto}<span class="tag" class:yes={fitting.includes(c)}>{fitting.includes(c) ? 'ลงได้' : 'ไม่ได้'}</span>{/if}
+        </div>
+      {/each}
+    </div>
     <div class="actions">
-      <button class="btn no" disabled={!pending} onclick={() => send({ t: 'verdict', ok: false })}>ไม่ผ่าน</button>
-      <button class="btn ok" disabled={!pending} onclick={() => send({ t: 'verdict', ok: true })}>ผ่าน</button>
+      <button class="btn no" onclick={() => resolve(null)}>ไม่มีใบลงได้ จั่วมือใหม่</button>
+      <button class="btn ok" disabled={!fit} onclick={() => resolve(fit)}>
+        {fit ? `ลง ${cardLabel(fit)} ให้` : 'เลือกใบที่ลงได้'}
+      </button>
+    </div>
+  {:else if iJudge}
+    <div class="actions">
+      <button class="btn no" disabled={!pending} onclick={() => verdict(false)}>ไม่ผ่าน</button>
+      <button class="btn ok" disabled={!pending} onclick={() => verdict(true)}>
+        {pending && pending.c.length > 1 ? 'ผ่านทุกใบ' : 'ผ่าน'}
+      </button>
     </div>
   {:else if iPlay}
     {#if !use3d}
       <div class="hand">
         {#each room.hand as c (c)}
-          <Card id={c} selected={game.sel === c} onclick={() => pick(c)} />
+          <Card id={c} selected={game.sel.includes(c)} onclick={() => pick(c)} />
         {/each}
       </div>
     {/if}
+    {#if canPick && game.sel.length > 1}
+      <!-- The order matters: each card is checked against the one before it. -->
+      <p class="order">
+        ลำดับที่จะลง
+        {#each game.sel as c, i (c)}
+          {#if i}<span aria-hidden="true">→</span>{/if}
+          <MiniCard id={c} />
+        {/each}
+      </p>
+    {/if}
     <div class="actions">
-      <button class="btn ink fill" disabled={!canPick || !game.sel} onclick={play}>
-        {game.sel && canPick ? `ลง ${cardLabel(game.sel)}` : 'ลงไพ่'}
+      <button class="btn" disabled={!canPick} onclick={challengeJudge}>ไม่มีใบลงได้</button>
+      <button class="btn ink fill" disabled={!canPick || !game.sel.length} onclick={play}>
+        {!canPick || !game.sel.length ? 'ลงไพ่'
+          : game.sel.length === 1 ? `ลง ${cardLabel(game.sel[0])}`
+          : `ลง ${game.sel.length} ใบ`}
       </button>
     </div>
   {/if}
@@ -270,6 +379,8 @@
     border: 2px dashed var(--chalk); border-radius: 16px;
   }
   .pending :global(.card) { animation: drop .28s ease-out; }
+  .run { display: flex; gap: 6px; flex: none; max-width: 60%; overflow-x: auto; padding: 4px 2px; }
+  .cards { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
   @keyframes drop {
     from { transform: translateY(-26px) rotate(-8deg); opacity: 0; }
   }
@@ -295,4 +406,10 @@
   .hand { display: flex; gap: 6px; overflow-x: auto; padding: 16px 4px 8px; }
   .actions { display: flex; gap: 10px; margin-top: 6px; }
   .actions .btn { flex: 1; }
+  .actions .btn.fill { flex: 2; }
+  .auto { font-size: .875rem; margin-bottom: 4px; }
+  .shown { flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  .tag { font-size: .75rem; opacity: .6; }
+  .tag.yes { font-weight: 700; opacity: 1; }
+  .order { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: .875rem; margin-top: 4px; }
 </style>

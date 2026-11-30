@@ -202,11 +202,11 @@ export function seatPose(seat: Seat, aspect: number, offset = 0, lift = 0): Pose
   };
 }
 
-export function computeLayout(view: View, sel: string | null, aspect: number): Layout {
+export function computeLayout(view: View, sel: string[], aspect: number): Layout {
   const slots: CardSlot[] = [];
   const seats = seatsFor(view, aspect);
   const tilt = elevationFor(aspect) * 0.86; // lean cards back so they face the camera
-  const pendingCard = view.pending?.c ?? null;
+  const pendingCards = view.pending?.c ?? [];
   const narrow = narrowness(aspect);
 
   // --- Opponents: a small face-down fan per seat ---
@@ -236,27 +236,35 @@ export function computeLayout(view: View, sel: string | null, aspect: number): L
     });
   });
 
-  // --- Pending: hovering above the table, facing the camera ---
+  // --- Pending: hovering above the table, facing the camera, in play order from left to right ---
   if (view.pending) {
-    const from = seats.find((s) => s.id === view.pending!.u);
-    slots.push({
-      key: `c:${view.pending.c}`, card: view.pending.c, zone: 'pending', owner: view.pending.u,
-      // Kept in front of the pile: players need to compare it with the cards already accepted.
-      ...(holdsCards(view)
-        ? { pos: [0, 1.25 - 0.2 * narrow, 1.75 - 0.35 * narrow] as Vec3, scale: 1.3 - 0.12 * narrow }
-        : WATCH_PENDING),
-      rot: [-tilt, 0, 0], bob: true,
-      spawn: from ? seatPose(from, aspect) : undefined,
+    const who = view.pending.u;
+    const from = seats.find((s) => s.id === who);
+    // Kept in front of the pile: players need to compare the cards with the ones already accepted.
+    const base = holdsCards(view)
+      ? { pos: [0, 1.25 - 0.2 * narrow, 1.75 - 0.35 * narrow] as Vec3, scale: 1.3 - 0.12 * narrow }
+      : WATCH_PENDING;
+    const n = pendingCards.length;
+    const shrink = n > 2 ? Math.max(0.6, 1 - 0.1 * (n - 2)) : 1; // a long run uses smaller cards
+    const gap = Math.min(0.8 * base.scale * shrink, (2 * handSpan(aspect)) / Math.max(n - 1, 1));
+    pendingCards.forEach((card, i) => {
+      slots.push({
+        key: `c:${card}`, card, zone: 'pending', owner: who,
+        pos: [base.pos[0] + (i - (n - 1) / 2) * gap, base.pos[1], base.pos[2] + i * 0.014],
+        scale: base.scale * shrink,
+        rot: [-tilt, 0, 0], bob: true,
+        spawn: from ? seatPose(from, aspect) : undefined,
+      });
     });
   }
 
-  // --- My hand: a fan along the near edge (the pending card has already left it) ---
-  const hand = view.hand.filter((c) => c !== pendingCard);
+  // --- My hand: a fan along the near edge (pending cards have already left it) ---
+  const hand = view.hand.filter((c) => !pendingCards.includes(c));
   const size = handScale(aspect);
   const spacing = Math.min(0.78 * size, (2 * handSpan(aspect)) / Math.max(hand.length - 1, 1));
   hand.forEach((card, i) => {
     const t = i - (hand.length - 1) / 2;
-    const raise = card === sel ? 0.42 * size : 0; // slide the selected card up along its own face
+    const raise = sel.includes(card) ? 0.42 * size : 0; // slide the selected card up along its own face
     slots.push({
       key: `c:${card}`, card, zone: 'hand', owner: view.me, pickable: true, spawn: DECK,
       pos: [

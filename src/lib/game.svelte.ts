@@ -18,8 +18,8 @@ export const game = $state({
   /** Latest view from the server; null until the first one arrives. */
   room: null as View | null,
   link: 'idle' as Link,
-  /** Card currently selected in hand. */
-  sel: null as string | null,
+  /** Cards selected in hand, in the order they will be played. */
+  sel: [] as string[],
   /** A room is being created. */
   busy: false,
   toast: '',
@@ -69,8 +69,8 @@ function connect(): void {
       retries = 0;
       game.link = 'open';
       game.room = msg.s;
-      // Drop a selection that is no longer in hand.
-      if (game.sel && !msg.s.hand.includes(game.sel)) game.sel = null;
+      // Drop selected cards that are no longer in hand.
+      if (game.sel.some((c) => !msg.s.hand.includes(c))) game.sel = game.sel.filter((c) => msg.s.hand.includes(c));
     } else if (msg.code === 'notfound') {
       const code = game.code;
       goHome();
@@ -111,7 +111,7 @@ export function enterRoom(code: string): void {
   game.code = code;
   game.screen = 'room';
   game.room = null;
-  game.sel = null;
+  game.sel = [];
   retries = 0;
   store.set('knr-code', code);
   location.hash = 'room-' + code;
@@ -141,7 +141,7 @@ export function goHome(): void {
   game.screen = 'home';
   game.code = '';
   game.room = null;
-  game.sel = null;
+  game.sel = [];
   game.link = 'idle';
   store.del('knr-code');
   location.hash = '';
