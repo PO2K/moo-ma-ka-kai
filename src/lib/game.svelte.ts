@@ -23,6 +23,8 @@ export const game = $state({
   /** A room is being created. */
   busy: false,
   toast: '',
+  /** Set for a few seconds when someone has just named the rule; drives the celebration overlay. */
+  party: null as { who: string; rule: string } | null,
 });
 
 let ws: WebSocket | null = null;
@@ -68,6 +70,10 @@ function connect(): void {
     if (msg.t === 'state') {
       retries = 0;
       game.link = 'open';
+      // A guess just ended the round: celebrate. Not on reload, when the round was already over.
+      if (game.room?.phase === 'guess' && msg.s.phase === 'end' && msg.s.winner && msg.s.reveal) {
+        game.party = { who: msg.s.winner, rule: msg.s.reveal };
+      }
       game.room = msg.s;
       // Drop selected cards that are no longer in hand.
       if (game.sel.some((c) => !msg.s.hand.includes(c))) game.sel = game.sel.filter((c) => msg.s.hand.includes(c));
@@ -142,6 +148,7 @@ export function goHome(): void {
   game.code = '';
   game.room = null;
   game.sel = [];
+  game.party = null;
   game.link = 'idle';
   store.del('knr-code');
   location.hash = '';

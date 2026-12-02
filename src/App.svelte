@@ -1,6 +1,7 @@
 <!-- Picks the screen from the game store. Each room screen receives a non-null view. -->
 <script lang="ts">
   import { game } from './lib/game.svelte';
+  import Celebrate from './lib/Celebrate.svelte';
   import TopBar from './lib/TopBar.svelte';
   import Home from './screens/Home.svelte';
   import Lobby from './screens/Lobby.svelte';
@@ -25,6 +26,10 @@
   {:else}
     <Lobby room={game.room} />
   {/if}
+{/if}
+
+{#if game.party}
+  <Celebrate who={game.party.who} rule={game.party.rule} />
 {/if}
 
 {#if game.toast}

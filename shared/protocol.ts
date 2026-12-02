@@ -66,8 +66,10 @@ export interface View {
   counts: Record<string, number>;
   /** Index into `order`. */
   turn: number;
-  /** Accepted cards, oldest first. */
+  /** Accepted cards still on the table, oldest first. Old ones go back into the draw pile when it runs dry. */
   pile: string[];
+  /** Every card accepted this round, oldest first — never trimmed, so players can look back over the whole round. */
+  all: string[];
   log: LogEntry[];
   /** Cards (or a challenge) waiting for the judge. */
   pending: Pending | null;

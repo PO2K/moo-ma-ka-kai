@@ -1,6 +1,7 @@
 <!-- Landing screen: nickname, create a room, or join one by code. -->
 <script lang="ts">
   import Card from '../lib/Card.svelte';
+  import HowTo from '../lib/HowTo.svelte';
   import { codeFromHash, commitName, createRoom, enterRoom, game, toast } from '../lib/game.svelte';
 
   let name = $state(game.name);
@@ -52,13 +53,7 @@
 
     <details>
       <summary>เล่นยังไง</summary>
-      <ol>
-        <li>แต่ละรอบมีคนรู้กฎ 1 คน แอปจะสุ่มโจทย์ให้เห็นคนเดียว</li>
-        <li>คนอื่นผลัดกันลงไพ่ จะลงใบเดียวหรือเรียงหลายใบก็ได้ คนรู้กฎกดว่าผ่านหรือไม่ผ่าน ถ้าลงหลายใบต้องถูกทุกใบ</li>
-        <li>ผ่านแล้วไพ่อยู่บนกอง ไม่ผ่านก็เก็บกลับขึ้นมือ</li>
-        <li>คิดว่าไม่มีใบไหนลงได้ ให้หงายทั้งมือให้ทุกคนดู ถ้าไม่มีจริงจะได้มือใหม่ที่น้อยลง 1 ใบ ถ้ามีใบลงได้ คนรู้กฎจะลงให้ 1 ใบ แล้วคุณจั่วคืน 1 ใบ</li>
-        <li>ใครลงหมดมือก่อนได้ทายกฎจาก 3 ตัวเลือก ทายถูกชนะ ทายผิดคนถัดไปได้ทายต่อ จนกว่าจะมีคนทายถูก</li>
-      </ol>
+      <HowTo />
     </details>
   </div>
 </main>
@@ -87,5 +82,4 @@
 
   details { border-top: 1.5px dashed var(--chalk-line); padding-top: 12px; }
   summary { cursor: pointer; font-weight: 600; }
-  ol { margin: 8px 0 0; padding-left: 1.3em; color: var(--chalk-dim); }
 </style>

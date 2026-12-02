@@ -10,6 +10,7 @@
   import type { LogEntry, View } from '../../shared/protocol';
   import Card from '../lib/Card.svelte';
   import MiniCard from '../lib/MiniCard.svelte';
+  import PileAll from '../lib/PileAll.svelte';
   import { cardLabel } from '../lib/cards';
   import { game, nameOf, send, toast } from '../lib/game.svelte';
   import { store } from '../lib/storage';
@@ -109,6 +110,9 @@
     hadPending = now;
   });
 
+  /** The "every accepted card" sheet is open. */
+  let showAll = $state(false);
+
   /* ---------- Actions ---------- */
 
   /** Tap to add a card to the end of the run; tap again to take it out. */
@@ -175,6 +179,7 @@
 
 {#snippet boardLinks()}
   <div class="links">
+    <button class="linkbtn" onclick={() => (showAll = true)}>ดูไพ่ที่ผ่านทั้งหมด ({room.all.length})</button>
     <button class="linkbtn" onclick={() => setMode(!use3d)}>{use3d ? 'มุมมอง 2D' : 'มุมมอง 3D'}</button>
     {#if !iJudge && room.host === room.me}
       <button class="linkbtn" onclick={cancelRound}>ยกเลิกรอบนี้</button>
@@ -283,6 +288,10 @@
   </main>
 {/if}
 
+{#if showAll}
+  <PileAll cards={room.all} onclose={() => (showAll = false)} />
+{/if}
+
 <!-- ============ Ledge: status and the buttons for your role ============ -->
 <footer class="ledge">
   <p class="status">{status}</p>
@@ -357,7 +366,7 @@
 <style>
   /* ---------- Shared ---------- */
   .tools { margin-top: 10px; }
-  .links { display: flex; gap: 18px; }
+  .links { display: flex; gap: 18px; flex-wrap: wrap; }
 
   /* ---------- 3D board ---------- */
   .main3d { flex: 1; min-height: 0; display: flex; flex-direction: column; }

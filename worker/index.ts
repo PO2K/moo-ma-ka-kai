@@ -41,7 +41,8 @@ interface RoomState {
   rule: number | null;                      // SECRET: only ever sent to the judge
   order: string[];                          // turn order (everyone except the judge)
   hands: Record<string, string[]>;          // SECRET: each hand goes to its owner only
-  pile: string[];                           // accepted cards, oldest first
+  pile: string[];                           // accepted cards still on the table, oldest first
+  all: string[];                            // every card accepted this round, oldest first (never trimmed)
   deck: string[];                           // SECRET: draw pile
   discard: string[];                        // hands thrown away after a challenge (face down)
   log: LogEntry[];
@@ -116,6 +117,8 @@ export class Room extends DurableObject<Env> {
       if (this.s && this.s.guess === undefined) {
         Object.assign(this.s, { phase: "lobby", rule: null, pending: null, guess: null, deck: [], discard: [], log: [], used: [] });
       }
+      // Rooms saved before the full history existed: start it from what is on the table.
+      if (this.s && !this.s.all) this.s.all = [...this.s.pile];
     });
   }
 
@@ -125,7 +128,7 @@ export class Room extends DurableObject<Env> {
     this.s = {
       code, seq: 0, tokens: {}, players: {}, host: "", judge: "",
       phase: "lobby", round: 0, handSize: 7, used: [], rule: null,
-      order: [], hands: {}, pile: [], deck: [], discard: [], log: [], turn: 0, pending: null, guess: null, winner: null, reveal: null,
+      order: [], hands: {}, pile: [], all: [], deck: [], discard: [], log: [], turn: 0, pending: null, guess: null, winner: null, reveal: null,
     };
     await this.save();
     return true;
@@ -249,7 +252,7 @@ export class Room extends DurableObject<Env> {
         s.pending = null;
         if (ok) {
           s.hands[u] = s.hands[u].filter((x) => !c.includes(x));
-          s.pile.push(...c);
+          this.lay(c);
           if (s.hands[u].length === 0) { this.startGuess(u); break; }
         } // failed: none of the cards ever left the hand
         this.nextTurn();
@@ -280,7 +283,7 @@ export class Room extends DurableObject<Env> {
           // The player was wrong: the judge plays one card that fits, and they draw one to replace it.
           const card = String(msg.c);
           this.addLog({ u, k: "challenge", c: [card], ok: false });
-          s.pile.push(card);
+          this.lay([card]);
           s.hands[u] = [...hand.filter((x) => x !== card), ...this.draw(1)];
         }
         this.nextTurn();
@@ -367,6 +370,7 @@ export class Room extends DurableObject<Env> {
     s.order = order;
     s.turn = 0;
     s.pile = [starter];
+    s.all = [starter];
     s.deck = deck;
     s.discard = [];
     s.log = [];
@@ -376,6 +380,12 @@ export class Room extends DurableObject<Env> {
     s.reveal = null;
     s.rule = this.drawRule(null);
     s.phase = "play";
+  }
+
+  /** Put accepted cards on the table. */
+  private lay(cards: string[]): void {
+    this.s!.pile.push(...cards);
+    this.s!.all.push(...cards);
   }
 
   private nextTurn(): void {
@@ -475,7 +485,7 @@ export class Room extends DurableObject<Env> {
     return {
       code: s.code, me: pid, host: s.host, judge: s.judge, phase: s.phase, round: s.round, handSize: s.handSize,
       players: this.sortedIds().map((id) => ({ id, name: s.players[id].name, on: online.has(id) })),
-      order: s.order, counts, turn: s.turn, pile: s.pile, log: s.log, pending: s.pending,
+      order: s.order, counts, turn: s.turn, pile: s.pile, all: s.all, log: s.log, pending: s.pending,
       deck: s.deck.length,
       // A challenger's hand lies open for everyone until the challenge is answered.
       shown: s.phase === "play" && s.pending?.k === "challenge" ? s.hands[s.pending.u] || [] : [],
