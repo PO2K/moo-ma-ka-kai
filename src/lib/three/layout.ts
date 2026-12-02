@@ -167,7 +167,8 @@ export function seatsFor(view: View, aspect: number): Seat[] {
   const ids = me >= 0 ? [...view.order.slice(me + 1), ...view.order.slice(0, me)] : [...view.order];
   if (view.judge !== view.me) ids.splice(Math.ceil(ids.length / 2), 0, view.judge); // judge sits opposite
 
-  const turnId = view.order[view.turn];
+  // The highlighted seat: whose turn it is, or who is naming the rule.
+  const turnId = view.phase === 'guess' ? view.guess?.who : view.phase === 'play' ? view.order[view.turn] : undefined;
   const d = depth(aspect);
   // A crowded table wraps further round the sides to give each seat more room.
   const arc = ids.length > CROWDED ? 78 : 65;
@@ -179,7 +180,7 @@ export function seatsFor(view: View, aspect: number): Seat[] {
       pos: [2.2 * Math.sin(theta), 0, -2.9 * d * Math.cos(theta) - 0.2],
       heading: -theta,
       isJudge,
-      isTurn: view.phase === 'play' && id === turnId,
+      isTurn: id === turnId,
       count: isJudge ? null : (view.counts[id] ?? 0),
     };
   });

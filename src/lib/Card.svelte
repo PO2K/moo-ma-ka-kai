@@ -1,6 +1,6 @@
 <!-- One flashcard. Renders as a button when `onclick` is given, otherwise as a static picture. -->
 <script lang="ts">
-  import { ANIMALS, COLOR_KEYS, cardLabel, parseCard, pips } from './cards';
+  import { KINDS, COLOR_KEYS, cardLabel, parseCard, pips } from './cards';
 
   interface Props {
     id: string;
@@ -28,18 +28,17 @@
   {onclick}
 >
   <span class="num">{card.n}</span>
-  <!-- As many animals as the card's number. -->
+  <!-- As many pictures as the card's number. -->
   <span class="pips" aria-hidden="true">
     {#each pips(card.n) as p}
-      <svg viewBox="0 0 64 64" style="left:{p.x * 100}%;top:{p.y * 100}%;width:{p.s * 100}%"><use href="#an-{card.a}" /></svg>
+      <svg viewBox="0 0 64 64" style="left:{p.x * 100}%;top:{p.y * 100}%;width:{p.s * 100}%"><use href="#kind-{card.a}" /></svg>
     {/each}
   </span>
-  <span class="word">{ANIMALS[card.a]}</span>
-  <span class="num btm">{card.n}</span>
+  <span class="word">{KINDS[card.a]}</span>
 </svelte:element>
 
 <style>
-  /* Paper flashcards in three chalk colours. Everything scales from --w. */
+  /* Paper flashcards in four chalk colours. Everything scales from --w. */
   .card {
     --w: 62px;
     position: relative; flex: none;
@@ -51,9 +50,10 @@
     display: flex; flex-direction: column; align-items: center; justify-content: center;
     font-family: var(--display); line-height: 1;
   }
-  .blue { background: var(--c-blue); }
-  .pink { background: var(--c-pink); }
-  .yellow { background: var(--c-yellow); }
+  .green { background: var(--c-green); }
+  .purple { background: var(--c-purple); }
+  .orange { background: var(--c-orange); }
+  .white { background: var(--c-white); }
   .lg { --w: 92px; }
   .sm { --w: 44px; }
 
@@ -61,8 +61,6 @@
   .pips svg { position: absolute; aspect-ratio: 1; transform: translate(-50%, -50%); }
   .word { margin-top: .1em; font-size: 1.05em; }
   .num { position: absolute; top: .3em; left: .4em; font-size: 1.05em; }
-  .num.btm { top: auto; left: auto; bottom: .3em; right: .4em; transform: rotate(180deg); }
-  .sm .num.btm { display: none; }
 
   .tap { transition: transform .12s ease; }
   .sel { transform: translateY(-12px); box-shadow: 0 0 0 3px var(--ledge-ink), 0 8px 0 rgba(0, 0, 0, .25); }

@@ -1,6 +1,6 @@
 import type { Rule } from "../shared/protocol";
 
-/** A card split into its parts. Animal: 0 หมู, 1 หมา, 2 กา, 3 ไก่. Colour: 0 ฟ้า, 1 ชมพู, 2 เหลือง. Number: 1-6. */
+/** A card split into its parts. Kind: 0 ส้ม, 1 กล้วย, 2 แครอท, 3 มะเขือ. Colour: 0 เขียว, 1 ม่วง, 2 ส้ม, 3 ขาว. Number: 1-5. */
 interface Face { a: number; c: number; n: number }
 
 const face = (id: string): Face => ({ a: Number(id[0]), c: Number(id[1]), n: Number(id[2]) });
@@ -15,9 +15,9 @@ export interface CheckedRule extends Rule {
   ok?: (card: Face, prev: Face, before: Face[]) => boolean;
 }
 
-const KA = 2, KAI = 3, MA = 1, MU = 0;   // animals
-const BLUE = 0, YELLOW = 2;              // colours
-const twoLegs = (f: Face) => f.a === KA || f.a === KAI;
+const SOM = 0, KLUAI = 1, CARROT = 2, MAKHUEA = 3;   // kinds
+const GREEN = 0, PURPLE = 1;                         // colours
+const isFruit = (f: Face) => f.a === SOM || f.a === KLUAI;
 
 /**
  * The rule deck. Every rule is about the cards only. Add, remove or reword freely,
@@ -27,28 +27,28 @@ const twoLegs = (f: Face) => f.a === KA || f.a === KAI;
 export const RULES: CheckedRule[] = [
   { at: "card", t: "เลขต้องไม่ซ้ำกับใบก่อนหน้า", ok: (x, p) => x.n !== p.n },
   { at: "card", t: "สีต้องไม่ซ้ำกับใบก่อนหน้า", ok: (x, p) => x.c !== p.c },
-  { at: "card", t: "สัตว์ต้องไม่ซ้ำกับใบก่อนหน้า", ok: (x, p) => x.a !== p.a },
-  { at: "card", t: "ต้องสีเดียวกัน หรือสัตว์เดียวกัน กับใบก่อนหน้า", ok: (x, p) => x.c === p.c || x.a === p.a },
+  { at: "card", t: "ชนิดต้องไม่ซ้ำกับใบก่อนหน้า", ok: (x, p) => x.a !== p.a },
+  { at: "card", t: "ต้องสีเดียวกัน หรือชนิดเดียวกัน กับใบก่อนหน้า", ok: (x, p) => x.c === p.c || x.a === p.a },
   { at: "card", t: "ต้องเลขเดียวกัน หรือสีเดียวกัน กับใบก่อนหน้า", ok: (x, p) => x.n === p.n || x.c === p.c },
   { at: "card", t: "เลขคู่กับเลขคี่ต้องสลับกัน", ok: (x, p) => x.n % 2 !== p.n % 2 },
-  { at: "card", t: "สัตว์สองขา (กา ไก่) กับสัตว์สี่ขา (หมู หมา) ต้องสลับกัน", ok: (x, p) => twoLegs(x) !== twoLegs(p) },
-  { at: "card", t: "หลังการ์ดกา ต้องตามด้วยหมูเสมอ ใบอื่นลงได้อิสระ", ok: (x, p) => p.a !== KA || x.a === MU },
-  { at: "card", t: "หลังการ์ดไก่ ห้ามลงหมา", ok: (x, p) => !(p.a === KAI && x.a === MA) },
+  { at: "card", t: "ผลไม้ (ส้ม กล้วย) กับผัก (แครอท มะเขือ) ต้องสลับกัน", ok: (x, p) => isFruit(x) !== isFruit(p) },
+  { at: "card", t: "หลังการ์ดมะเขือ ต้องตามด้วยส้มเสมอ ใบอื่นลงได้อิสระ", ok: (x, p) => p.a !== MAKHUEA || x.a === SOM },
+  { at: "card", t: "หลังการ์ดแครอท ห้ามลงกล้วย", ok: (x, p) => !(p.a === CARROT && x.a === KLUAI) },
   { at: "card", t: "เลขต้องห่างจากใบก่อนหน้าไม่เกิน 1", ok: (x, p) => Math.abs(x.n - p.n) <= 1 },
   { at: "card", t: "เลขต้องห่างจากใบก่อนหน้าอย่างน้อย 2", ok: (x, p) => Math.abs(x.n - p.n) >= 2 },
-  { at: "card", t: "เลขต้องเรียงขึ้นทีละ 1 จาก 1 ถึง 6 แล้ววนกลับไป 1", ok: (x, p) => x.n === (p.n % 6) + 1 },
-  { at: "card", t: "เลขต้องมากกว่าใบก่อนหน้า ถ้าใบก่อนหน้าเป็น 6 ลงเลขอะไรก็ได้", ok: (x, p) => p.n === 6 || x.n > p.n },
+  { at: "card", t: "เลขต้องเรียงขึ้นทีละ 1 จาก 1 ถึง 5 แล้ววนกลับไป 1", ok: (x, p) => x.n === (p.n % 5) + 1 },
+  { at: "card", t: "เลขต้องมากกว่าใบก่อนหน้า ถ้าใบก่อนหน้าเป็น 5 ลงเลขอะไรก็ได้", ok: (x, p) => p.n === 5 || x.n > p.n },
   { at: "card", t: "เลข 1 ลงได้เสมอ ใบอื่นต้องมากกว่าใบก่อนหน้า", ok: (x, p) => x.n === 1 || x.n > p.n },
-  { at: "card", t: "สัตว์ต้องเรียงตามลำดับ หมู หมา กา ไก่ แล้ววนใหม่", ok: (x, p) => x.a === (p.a + 1) % 4 },
-  { at: "card", t: "หลังการ์ดสีฟ้า ต้องตามด้วยเลขคู่", ok: (x, p) => p.c !== BLUE || x.n % 2 === 0 },
-  { at: "card", t: "เลขรวมกับใบก่อนหน้าต้องไม่เกิน 7", ok: (x, p) => x.n + p.n <= 7 },
+  { at: "card", t: "ชนิดต้องเรียงตามลำดับ ส้ม กล้วย แครอท มะเขือ แล้ววนใหม่", ok: (x, p) => x.a === (p.a + 1) % 4 },
+  { at: "card", t: "หลังการ์ดสีเขียว ต้องตามด้วยเลขคู่", ok: (x, p) => p.c !== GREEN || x.n % 2 === 0 },
+  { at: "card", t: "เลขรวมกับใบก่อนหน้าต้องไม่เกิน 6", ok: (x, p) => x.n + p.n <= 6 },
   {
     at: "card", t: "สีเดียวกันลงติดกันได้ไม่เกิน 2 ใบ",
     ok: (x, p, before) => !(x.c === p.c && before.length >= 2 && before[before.length - 2].c === x.c),
   },
-  { at: "card", t: "หลังการ์ดสีเหลือง ห้ามลงสีเหลืองซ้ำ", ok: (x, p) => !(p.c === YELLOW && x.c === YELLOW) },
+  { at: "card", t: "หลังการ์ดสีม่วง ห้ามลงสีม่วงซ้ำ", ok: (x, p) => !(p.c === PURPLE && x.c === PURPLE) },
   {
-    at: "card", t: "ถ้าใบก่อนหน้าเป็นเลขคี่ต้องเปลี่ยนสี ถ้าเป็นเลขคู่ต้องเปลี่ยนสัตว์",
+    at: "card", t: "ถ้าใบก่อนหน้าเป็นเลขคี่ต้องเปลี่ยนสี ถ้าเป็นเลขคู่ต้องเปลี่ยนชนิด",
     ok: (x, p) => (p.n % 2 === 1 ? x.c !== p.c : x.a !== p.a),
   },
 ];

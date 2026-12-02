@@ -27,14 +27,22 @@
   const recentPile = $derived(room.pile.slice(-5));
   const recentLog = $derived(room.log.slice(-6).reverse());
 
+  /** Someone has emptied their hand and the rule is being guessed. */
+  const guess = $derived(room.guess);
+  const myGuess = $derived(guess?.who === room.me);
+
   const status = $derived(
-    iJudge ? (
-      challenge ? (challenge.re ? `${nameOf(challenge.u)} จั่วมือใหม่แล้ว เลือกใบที่ลงได้ให้ 1 ใบ` : `${nameOf(challenge.u)} บอกว่าไม่มีใบลงได้ เลือกใบที่ลงได้ให้ 1 ใบ`)
+    guess ? (
+      myGuess ? (guess.out.includes(room.me) ? 'วนกลับมาที่คุณแล้ว ทายกฎอีกครั้ง' : 'ตาคุณทายแล้ว กฎลับคือข้อไหน')
+      : guess.out.length ? `${nameOf(guess.out[guess.out.length - 1])} ทายผิด ตอนนี้ ${nameOf(guess.who)} กำลังทาย`
+      : `${nameOf(guess.who)} ลงหมดมือแล้ว กำลังทายกฎ`)
+    : iJudge ? (
+      challenge ? `${nameOf(challenge.u)} บอกว่าไม่มีใบลงได้ ถ้ามี เลือกใบที่ลงได้ให้ 1 ใบ`
       : pending ? `${nameOf(pending.u)} ลง ${pending.c.map(cardLabel).join(' → ')}`
       : `รอ ${nameOf(turnId)} ลงไพ่`)
     : !iPlay ? 'รอบนี้เริ่มไปแล้ว คุณจะได้เล่นรอบถัดไป'
-    : pending?.u === room.me ? (challenge ? (challenge.re ? 'ไม่มีใบลงได้จริง ได้มือใหม่แล้ว รอคนรู้กฎเลือกใบลงให้' : 'ยื่นไพ่ทั้งมือให้คนรู้กฎแล้ว รอตัดสิน') : 'รอคนรู้กฎตัดสิน')
-    : challenge ? (challenge.re ? `${nameOf(challenge.u)} ไม่มีใบลงได้จริง จั่วมือใหม่แล้ว ${challenge.re} ครั้ง` : `${nameOf(challenge.u)} บอกว่าไม่มีใบลงได้ รอคนรู้กฎดูไพ่`)
+    : pending?.u === room.me ? (challenge ? 'หงายไพ่ทั้งมือแล้ว รอคนรู้กฎตัดสิน' : 'รอคนรู้กฎตัดสิน')
+    : challenge ? `${nameOf(challenge.u)} บอกว่าไม่มีใบลงได้ หงายไพ่ทั้งมือให้ดู`
     : canPick ? 'ตาคุณแล้ว แตะไพ่ตามลำดับที่จะลง กี่ใบก็ได้'
     : `ตาของ ${nameOf(turnId)}`,
   );
@@ -65,7 +73,8 @@
 
   /** What a log entry (or the verdict stamp) says about the outcome. */
   function outcome(e: LogEntry): string {
-    if (e.k === 'challenge') return e.ok ? 'ไม่มีใบลงได้จริง จั่วมือใหม่' : 'มีใบลงได้ จั่วเพิ่ม 1';
+    if (e.k === 'guess') return 'ทายกฎผิด';
+    if (e.k === 'challenge') return e.ok ? 'ไม่มีใบลงได้จริง ได้มือใหม่น้อยลง 1 ใบ' : 'มีใบลงได้ จั่วคืน 1 ใบ';
     return e.ok ? 'ผ่าน' : 'ไม่ผ่าน';
   }
 
@@ -115,7 +124,7 @@
   }
 
   function challengeJudge() {
-    if (!confirm('ยื่นไพ่ทั้งมือให้คนรู้กฎดูใช่ไหม ถ้ามีใบลงได้ คุณจะได้มือใหม่และจั่วเพิ่ม 1 ใบ ถ้าไม่มีจริง จะได้จั่วมือใหม่จนมีใบลงได้')) return;
+    if (!confirm('หงายไพ่ทั้งมือให้ทุกคนดูใช่ไหม ถ้าไม่มีใบลงได้จริง คุณจะได้มือใหม่ที่น้อยลง 1 ใบ ถ้ามีใบลงได้ คนรู้กฎจะลงให้ 1 ใบ แล้วคุณจั่วคืน 1 ใบ')) return;
     send({ t: 'challenge' });
     game.sel = [];
   }
@@ -132,6 +141,10 @@
     if (!sure(card === null ? fitting.length === 0 : fitting.includes(card))) return;
     send({ t: 'resolve', c: card });
     fit = null;
+  }
+
+  function guessRule(i: number) {
+    send({ t: 'guess', i });
   }
 
   function endRound() {
@@ -230,9 +243,7 @@
       {#if challenge}
         <div class="pending">
           <p>
-            {nameOf(challenge.u)}
-            {challenge.re ? `ไม่มีใบลงได้จริง จั่วมือใหม่แล้ว ${challenge.re} ครั้ง` : 'บอกว่าไม่มีใบลงได้'}
-            คนรู้กฎกำลังดูไพ่ทั้งมือ
+            {nameOf(challenge.u)} บอกว่าไม่มีใบลงได้ ไพ่ทั้งมือหงายอยู่ด้านล่าง รอคนรู้กฎตัดสิน
           </p>
         </div>
       {:else if pending}
@@ -257,7 +268,7 @@
               <li>
                 <span class="who">{nameOf(entry.u)}</span>
                 <span class="cards">
-                  {#if entry.k === 'challenge'}<span class="dim">ท้า</span>{/if}
+                  {#if entry.k === 'challenge'}<span class="dim">หงายมือ</span>{/if}
                   {#each entry.c as c (c)}<MiniCard id={c} />{/each}
                 </span>
                 <span class={entry.ok ? 'v-ok' : 'v-no'}>{outcome(entry)}</span>
@@ -277,8 +288,17 @@
   <p class="status">{status}</p>
   {#if autoNote}<p class="auto">{autoNote}</p>{/if}
 
-  {#if iJudge && challenge}
-    <!-- The challenger's whole hand, visible to the judge only. -->
+  {#if guess}
+    {#if myGuess}
+      <!-- Three rules, one of them real. The pick goes to the server; nobody else sees which one it was. -->
+      <div class="opts">
+        {#each guess.opts as text, i (i)}
+          <button class="btn" onclick={() => guessRule(i)}>{text}</button>
+        {/each}
+      </div>
+    {/if}
+  {:else if iJudge && challenge}
+    <!-- The challenger's whole hand. Everyone sees it; only the judge can pick from it. -->
     <div class="hand">
       {#each room.shown as c (c)}
         <div class="shown">
@@ -288,10 +308,15 @@
       {/each}
     </div>
     <div class="actions">
-      <button class="btn no" onclick={() => resolve(null)}>ไม่มีใบลงได้ จั่วมือใหม่</button>
+      <button class="btn no" onclick={() => resolve(null)}>ไม่มีใบลงได้จริง</button>
       <button class="btn ok" disabled={!fit} onclick={() => resolve(fit)}>
         {fit ? `ลง ${cardLabel(fit)} ให้` : 'เลือกใบที่ลงได้'}
       </button>
+    </div>
+  {:else if challenge && challenge.u !== room.me}
+    <!-- Everyone else looks at the open hand while the judge decides. -->
+    <div class="hand">
+      {#each room.shown as c (c)}<Card id={c} size="sm" />{/each}
     </div>
   {:else if iJudge}
     <div class="actions">
@@ -370,7 +395,7 @@
   }
   .chip b { font-family: var(--display); font-weight: 700; margin-left: 6px; }
   .chip.turn { border: 2px solid var(--chalk); background: rgba(244, 241, 230, .12); }
-  .chip.judge { border-color: var(--c-yellow); color: var(--c-yellow); }
+  .chip.judge { border-color: var(--accent); color: var(--accent); }
 
   .pile { display: flex; align-items: flex-end; gap: 8px; min-height: 134px; overflow-x: auto; padding: 4px 2px 8px; }
 
@@ -407,6 +432,8 @@
   .actions { display: flex; gap: 10px; margin-top: 6px; }
   .actions .btn { flex: 1; }
   .actions .btn.fill { flex: 2; }
+  .opts { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+  .opts .btn { text-align: left; white-space: normal; height: auto; padding-top: 10px; padding-bottom: 10px; }
   .auto { font-size: .875rem; margin-bottom: 4px; }
   .shown { flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; }
   .tag { font-size: .75rem; opacity: .6; }

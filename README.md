@@ -1,6 +1,6 @@
-# ใครไม่รู้
+# คิดแต่ไม่ถึง
 
-เกมไพ่หมู หมา กา ไก่ แบบเล่นหลายเครื่อง หน้าเว็บเขียนด้วย Svelte 5 + Vite ส่วน server เป็น Cloudflare Worker + Durable Objects (ใช้แพ็กเกจฟรีได้)
+เกมไพ่ทายกฎลับ ธีมผักผลไม้ แบบเล่นหลายเครื่อง หน้าเว็บเขียนด้วย Svelte 5 + Vite ส่วน server เป็น Cloudflare Worker + Durable Objects (ใช้แพ็กเกจฟรีได้)
 
 ## โครงสร้าง
 
@@ -65,5 +65,5 @@ npm run check        # svelte-check (type-check ฝั่ง src/ และ shar
 ## ปรับแต่ง
 
 - **โจทย์:** แก้ `worker/rules.ts` (ทุกข้อเป็นโจทย์เกี่ยวกับไพ่เท่านั้น แต่ละข้อมีข้อความ `t` ที่คนรู้กฎเห็น และฟังก์ชัน `ok` ที่ระบบใช้ตรวจซ้ำ ต้องแก้ให้ตรงกันทั้งคู่)
-- **สีไพ่:** แก้ `COLORS` ใน `src/lib/cards.ts` และตัวแปร `--c-blue` `--c-pink` `--c-yellow` ใน `src/app.css` (โต๊ะ 3D อ่านสีจากตัวแปรชุดเดียวกัน)
+- **สีไพ่:** แก้ `COLORS` ใน `src/lib/cards.ts` และตัวแปร `--c-green` `--c-purple` `--c-orange` `--c-white` ใน `src/app.css` (โต๊ะ 3D อ่านสีจากตัวแปรชุดเดียวกัน)
 - **จำนวนไพ่และจำนวนคน:** ค่าคงที่ `MIN_HAND` `MAX_HAND` `MAX_PLAYERS` ใน `worker/index.ts`

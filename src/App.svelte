@@ -18,7 +18,7 @@
         {game.link === 'retry' ? 'ยังเชื่อมต่อห้องไม่ได้ ตรวจอินเทอร์เน็ตแล้วรอสักครู่' : 'กำลังเข้าห้อง…'}
       </p>
     </main>
-  {:else if game.room.phase === 'play'}
+  {:else if game.room.phase === 'play' || game.room.phase === 'guess'}
     <Play room={game.room} />
   {:else if game.room.phase === 'end'}
     <End room={game.room} />

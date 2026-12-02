@@ -1,4 +1,4 @@
-<!-- Round over: winner, the revealed rule, and cards left per player. -->
+<!-- Round over: who named the rule, the revealed rule, and cards left per player. -->
 <script lang="ts">
   import type { View } from '../../shared/protocol';
   import { nameOf, send } from '../lib/game.svelte';
@@ -11,7 +11,7 @@
 
 <main class="scroll">
   <div class="stack">
-    <h1>{room.winner ? `${nameOf(room.winner)} ลงหมดมือ` : 'จบรอบ'}</h1>
+    <h1>{room.winner ? `${nameOf(room.winner)} ทายกฎถูก` : 'จบรอบ'}</h1>
 
     <div class="slate">
       <p class="where">โจทย์ของ {nameOf(room.judge)} คือ</p>

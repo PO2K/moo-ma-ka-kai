@@ -1,17 +1,17 @@
 /**
  * Canvas-drawn textures for the 3D table: card faces, the card back, and the
  * name labels above each seat. Everything is drawn with the 2D canvas API so
- * the 3D cards match the look of the DOM cards (same fonts, colours, animals).
+ * the 3D cards match the look of the DOM cards (same fonts, colours, pictures).
  */
 import { CanvasTexture, SRGBColorSpace } from 'three';
-import { ANIMALS, COLOR_KEYS, parseCard, pips } from '../cards';
+import { KINDS, COLOR_KEYS, parseCard, pips } from '../cards';
 
 export interface Assets {
-  /** The four animal faces, rasterised from the SVG symbols in index.html. */
-  animals: HTMLImageElement[];
+  /** The four card pictures, rasterised from the SVG symbols in index.html. */
+  kinds: HTMLImageElement[];
   /** Font stacks from the `--display` and `--body` tokens. */
   fonts: { display: string; body: string };
-  colors: Record<'blue' | 'pink' | 'yellow' | 'ink' | 'chalk' | 'board' | 'boardDeep' | 'ledge' | 'ledgeEdge', string>;
+  colors: Record<'green' | 'purple' | 'orange' | 'white' | 'accent' | 'ink' | 'chalk' | 'board' | 'boardDeep' | 'ledge' | 'ledgeEdge', string>;
 }
 
 const TEX_W = 256;
@@ -26,14 +26,14 @@ function token(name: string, fallback: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
 }
 
-/** Turn one `<symbol id="an-N">` from the page into an image the canvas can draw. */
-function animalImage(index: number): Promise<HTMLImageElement> {
-  const inner = document.getElementById(`an-${index}`)?.innerHTML ?? '';
+/** Turn one `<symbol id="kind-N">` from the page into an image the canvas can draw. */
+function kindImage(index: number): Promise<HTMLImageElement> {
+  const inner = document.getElementById(`kind-${index}`)?.innerHTML ?? '';
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="256" height="256">${inner}</svg>`;
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error(`animal ${index} failed to load`));
+    img.onerror = () => reject(new Error(`picture ${index} failed to load`));
     img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
   });
 }
@@ -42,7 +42,7 @@ function animalImage(index: number): Promise<HTMLImageElement> {
 async function fontsReady(fonts: Assets['fonts']): Promise<void> {
   const timeout = new Promise<void>((resolve) => setTimeout(resolve, 2500));
   const load = Promise.all([
-    document.fonts.load(`700 56px ${fonts.display}`, 'หมูหมากาไก่123456?'),
+    document.fonts.load(`700 56px ${fonts.display}`, 'ส้มกล้วยแครอทมะเขือ12345?'),
     document.fonts.load(`600 44px ${fonts.body}`, 'รู้กฎ'),
   ]).then(() => undefined, () => undefined);
   await Promise.race([load, timeout]);
@@ -53,14 +53,16 @@ export async function loadAssets(): Promise<Assets> {
     display: token('--display', '"Playpen Sans Thai", sans-serif'),
     body: token('--body', '"Playpen Sans Thai", sans-serif'),
   };
-  const [animals] = await Promise.all([Promise.all([0, 1, 2, 3].map(animalImage)), fontsReady(fonts)]);
+  const [kinds] = await Promise.all([Promise.all([0, 1, 2, 3].map(kindImage)), fontsReady(fonts)]);
   return {
-    animals,
+    kinds,
     fonts,
     colors: {
-      blue: token('--c-blue', '#9ad6f0'),
-      pink: token('--c-pink', '#f7b1c6'),
-      yellow: token('--c-yellow', '#f7dc72'),
+      green: token('--c-green', '#a9dfb0'),
+      purple: token('--c-purple', '#c9b6f2'),
+      orange: token('--c-orange', '#f9b98a'),
+      white: token('--c-white', '#f6f1e4'),
+      accent: token('--accent', '#f7dc72'),
       ink: token('--card-ink', '#1f1b4d'),
       chalk: token('--chalk', '#f4f3ff'),
       board: token('--board', '#3b34a8'),
@@ -98,8 +100,8 @@ function finish(canvas: HTMLCanvasElement): CanvasTexture {
 }
 
 /**
- * Front of a card: number in two corners, that many animals, Thai word. Corners are transparent.
- * The picture area reaches far enough left that the animal still shows on the
+ * Front of a card: number in the corner, that many pictures, Thai word. Corners are transparent.
+ * The picture area reaches far enough left that the picture still shows on the
  * strip that stays visible when the hand is fanned.
  */
 export function faceTexture(assets: Assets, id: string): CanvasTexture {
@@ -116,21 +118,16 @@ export function faceTexture(assets: Assets, id: string): CanvasTexture {
   ctx.font = `700 64px ${assets.fonts.display}`;
   ctx.textAlign = 'left';
   ctx.fillText(String(n), 22, 72);
-  ctx.save();
-  ctx.translate(TEX_W - 22, TEX_H - 72);
-  ctx.rotate(Math.PI);
-  ctx.fillText(String(n), 0, 0);
-  ctx.restore();
 
-  // As many animals as the card's number. Nothing else on the face shows the animal, so the count stays honest.
+  // As many pictures as the card's number. Nothing else on the face shows the kind, so the count stays honest.
   for (const p of pips(n)) {
     const size = p.s * ART.w;
-    ctx.drawImage(assets.animals[a], ART.x + p.x * ART.w - size / 2, ART.y + p.y * ART.h - size / 2, size, size);
+    ctx.drawImage(assets.kinds[a], ART.x + p.x * ART.w - size / 2, ART.y + p.y * ART.h - size / 2, size, size);
   }
 
-  ctx.font = `700 62px ${assets.fonts.display}`;
+  ctx.font = `700 54px ${assets.fonts.display}`;
   ctx.textAlign = 'center';
-  ctx.fillText(ANIMALS[a], TEX_W / 2, 304);
+  ctx.fillText(KINDS[a], TEX_W / 2, 304);
 
   return finish(canvas);
 }
@@ -177,13 +174,13 @@ export function labelTexture(assets: Assets, text: string, kind: LabelKind): { t
   ctx.fill();
   ctx.globalAlpha = 1;
   ctx.lineWidth = 4;
-  ctx.strokeStyle = kind === 'judge' ? assets.colors.yellow : assets.colors.chalk;
+  ctx.strokeStyle = kind === 'judge' ? assets.colors.accent : assets.colors.chalk;
   ctx.stroke();
 
   ctx.font = font;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = kind === 'turn' ? assets.colors.boardDeep : kind === 'judge' ? assets.colors.yellow : assets.colors.chalk;
+  ctx.fillStyle = kind === 'turn' ? assets.colors.boardDeep : kind === 'judge' ? assets.colors.accent : assets.colors.chalk;
   ctx.fillText(text, w / 2, h / 2 + 2);
 
   return { texture: finish(canvas), aspect: w / h };

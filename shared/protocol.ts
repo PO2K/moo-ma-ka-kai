@@ -3,7 +3,8 @@
  * This is the whole wire protocol: what a client may send, and what it gets back.
  */
 
-export type Phase = 'lobby' | 'play' | 'end';
+/** 'guess': someone has emptied their hand and players take turns naming the secret rule. */
+export type Phase = 'lobby' | 'play' | 'guess' | 'end';
 
 /** A secret rule. Every rule is about the cards only, never about the person playing. */
 export interface Rule {
@@ -20,25 +21,33 @@ export interface PlayerInfo {
 
 export interface LogEntry {
   u: string; // player id
-  /** 'play': cards put forward, in order. 'challenge': the "I have no playable card" claim. */
-  k: 'play' | 'challenge';
-  /** play: the cards, in order. challenge: the one card the judge played for them (empty if none fits). */
+  /** 'play': cards put forward, in order. 'challenge': the "I have no playable card" claim. 'guess': a wrong guess at the rule. */
+  k: 'play' | 'challenge' | 'guess';
+  /** play: the cards, in order. challenge: the one card the judge played for them (empty if none fits). guess: empty. */
   c: string[];
-  /** play: every card passed. challenge: the claim was right (no card in the original hand fit). */
+  /** play: every card passed. challenge: the claim was right (no card in the hand fit). guess: always false. */
   ok: boolean;
 }
 
 /**
  * Something waiting for the judge.
  * - 'play': one or more cards in order; all must pass or all go back to the hand.
- * - 'challenge': the player claims no card fits; `c` is empty (the hand goes to the judge only, as `shown`).
+ * - 'challenge': the player claims no card fits; `c` is empty (the hand is laid open for everyone, as `shown`).
  */
 export interface Pending {
   u: string;
   k: 'play' | 'challenge';
   c: string[];
-  /** challenge: how many times the hand has been thrown away and redrawn because nothing fit. */
-  re: number;
+}
+
+/** The guessing phase, as one player sees it. */
+export interface Guess {
+  /** Whose turn it is to name the rule. */
+  who: string;
+  /** Three rule texts, one of them the real rule. Filled in for the current guesser only. */
+  opts: string[];
+  /** Players who have guessed wrong so far, in order. */
+  out: string[];
 }
 
 /** What the server sends one player: the public state plus only that player's secrets. */
@@ -64,8 +73,10 @@ export interface View {
   pending: Pending | null;
   /** Cards left in the draw pile. */
   deck: number;
-  /** The challenger's hand — non-empty only in the judge's view while a challenge is pending. */
+  /** The challenger's hand, open to everyone while a challenge is pending; empty otherwise. */
   shown: string[];
+  /** Set during the guessing phase only. */
+  guess: Guess | null;
   /**
    * The server's own check of the secret rule, to catch a slip by the judge. Judge's view only;
    * null for everyone else, when nothing is pending, or when the rule has no checker.
@@ -79,7 +90,7 @@ export interface View {
   reveal: string | null;
   /** This player's own hand. */
   hand: string[];
-  /** The secret rule — non-null only in the judge's view during play. */
+  /** The secret rule — non-null only in the judge's view, until the round ends. */
   rule: Rule | null;
   /** No card has been played yet this round (the judge may still reroll). */
   fresh: boolean;
@@ -95,8 +106,10 @@ export type ClientMsg =
   | { t: 'verdict'; ok: boolean }
   /** "None of my cards fits": hand the whole hand to the judge. */
   | { t: 'challenge' }
-  /** Judge answers a challenge: the card that does fit, or null if nothing fits (the hand is redrawn and shown again). */
+  /** Judge answers a challenge: the card that does fit, or null if nothing fits. */
   | { t: 'resolve'; c: string | null }
+  /** The current guesser names the rule: an index into `Guess.opts`. */
+  | { t: 'guess'; i: number }
   | { t: 'skip' }
   | { t: 'reroll' }
   | { t: 'end' }

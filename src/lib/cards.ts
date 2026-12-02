@@ -1,9 +1,9 @@
-/** Card ids are three digits: animal, colour, number — e.g. "203" = กา ฟ้า 3. */
+/** Card ids are three digits: kind, colour, number — e.g. "203" = แครอท เขียว 3. */
 
-export const ANIMALS = ['หมู', 'หมา', 'กา', 'ไก่'] as const;
-export const COLORS = ['ฟ้า', 'ชมพู', 'เหลือง'] as const;
+export const KINDS = ['ส้ม', 'กล้วย', 'แครอท', 'มะเขือ'] as const;
+export const COLORS = ['เขียว', 'ม่วง', 'ส้ม', 'ขาว'] as const;
 /** CSS class per colour index; the actual colours are tokens in app.css. */
-export const COLOR_KEYS = ['blue', 'pink', 'yellow'] as const;
+export const COLOR_KEYS = ['green', 'purple', 'orange', 'white'] as const;
 
 export function parseCard(id: string) {
   return { a: Number(id[0]), c: Number(id[1]), n: Number(id[2]) };
@@ -11,10 +11,10 @@ export function parseCard(id: string) {
 
 export function cardLabel(id: string): string {
   const { a, c, n } = parseCard(id);
-  return `${ANIMALS[a]} ${COLORS[c]} ${n}`;
+  return `${KINDS[a]} สี${COLORS[c]} ${n}`;
 }
 
-/** One animal picture on a card face. */
+/** One picture on a card face. */
 export interface Pip {
   /** Centre, as a fraction of the picture area's width and height. */
   x: number;
@@ -23,7 +23,7 @@ export interface Pip {
   s: number;
 }
 
-/** Arrangements for 1 to 6 animals, laid out like the pips on a die. */
+/** Arrangements for 1 to 5 pictures, laid out like the pips on a die. */
 const PIPS: Record<number, Pip[]> = {
   1: [{ x: 0.5, y: 0.5, s: 0.92 }],
   2: [{ x: 0.3, y: 0.28, s: 0.56 }, { x: 0.7, y: 0.72, s: 0.56 }],
@@ -33,10 +33,9 @@ const PIPS: Record<number, Pip[]> = {
     ...[0.22, 0.78].flatMap((y) => [0.22, 0.78].map((x) => ({ x, y, s: 0.4 }))),
     { x: 0.5, y: 0.5, s: 0.4 },
   ],
-  6: [0.18, 0.5, 0.82].flatMap((y) => [0.27, 0.73].map((x) => ({ x, y, s: 0.36 }))),
 };
 
-/** Where to draw the animals on a card showing the number `n`: one picture per count. */
+/** Where to draw the pictures on a card showing the number `n`: one picture per count. */
 export function pips(n: number): Pip[] {
   return PIPS[n] ?? PIPS[1];
 }
