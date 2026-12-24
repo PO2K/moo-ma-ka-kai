@@ -71,6 +71,8 @@ export interface View {
   /** Every card accepted this round, oldest first — never trimmed, so players can look back over the whole round. */
   all: string[];
   log: LogEntry[];
+  /** Log entries written so far this round. Unlike `log`, which keeps only the latest entries, this never stops growing. */
+  events: number;
   /** Cards (or a challenge) waiting for the judge. */
   pending: Pending | null;
   /** Cards left in the draw pile. */

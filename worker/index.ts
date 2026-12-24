@@ -46,6 +46,7 @@ interface RoomState {
   deck: string[];                           // SECRET: draw pile
   discard: string[];                        // hands thrown away after a challenge (face down)
   log: LogEntry[];
+  events: number;                           // log entries written this round
   turn: number;                             // index into `order`
   pending: Pending | null;                  // cards or a challenge waiting for the judge
   /** Guessing phase. `opts` are rule indexes and stay on the server; players only ever get the texts. */
@@ -128,7 +129,7 @@ export class Room extends DurableObject<Env> {
     this.s = {
       code, seq: 0, tokens: {}, players: {}, host: "", judge: "",
       phase: "lobby", round: 0, handSize: 7, used: [], rule: null,
-      order: [], hands: {}, pile: [], all: [], deck: [], discard: [], log: [], turn: 0, pending: null, guess: null, winner: null, reveal: null,
+      order: [], hands: {}, pile: [], all: [], deck: [], discard: [], log: [], events: 0, turn: 0, pending: null, guess: null, winner: null, reveal: null,
     };
     await this.save();
     return true;
@@ -374,6 +375,7 @@ export class Room extends DurableObject<Env> {
     s.deck = deck;
     s.discard = [];
     s.log = [];
+    s.events = 0;
     s.pending = null;
     s.guess = null;
     s.winner = null;
@@ -396,6 +398,7 @@ export class Room extends DurableObject<Env> {
   private addLog(entry: LogEntry): void {
     const s = this.s!;
     s.log = [...s.log, entry].slice(-30);
+    s.events = (s.events ?? 0) + 1; // `?? 0`: rooms saved before this field existed
   }
 
   /**
@@ -485,7 +488,7 @@ export class Room extends DurableObject<Env> {
     return {
       code: s.code, me: pid, host: s.host, judge: s.judge, phase: s.phase, round: s.round, handSize: s.handSize,
       players: this.sortedIds().map((id) => ({ id, name: s.players[id].name, on: online.has(id) })),
-      order: s.order, counts, turn: s.turn, pile: s.pile, all: s.all, log: s.log, pending: s.pending,
+      order: s.order, counts, turn: s.turn, pile: s.pile, all: s.all, log: s.log, events: s.events ?? 0, pending: s.pending,
       deck: s.deck.length,
       // A challenger's hand lies open for everyone until the challenge is answered.
       shown: s.phase === "play" && s.pending?.k === "challenge" ? s.hands[s.pending.u] || [] : [],
