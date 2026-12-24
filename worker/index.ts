@@ -9,6 +9,7 @@
  *   that player may see (own hand; the secret rule goes to the judge only).
  */
 import { DurableObject } from "cloudflare:workers";
+import { MAX_WATCHERS } from "../shared/protocol";
 import type { ClientMsg, Guess, LogEntry, Pending, Phase, View } from "../shared/protocol";
 import { RULES, checkRun } from "./rules";
 
@@ -227,6 +228,8 @@ export class Room extends DurableObject<Env> {
 
       case "watch": { // anyone takes or gives up an observer seat; it counts from the next deal
         need(!isJudge || s.phase === "lobby", "คนรู้กฎเปลี่ยนเป็นผู้ชมได้หลังจบรอบ");
+        const taken = Object.values(s.players).filter((p) => p.watch).length;
+        need(!msg.on || !!s.players[pid].watch || taken < MAX_WATCHERS, "ที่นั่งผู้ชมเต็มแล้ว");
         s.players[pid].watch = !!msg.on;
         if (s.phase === "lobby") this.seatJudge();
         break;

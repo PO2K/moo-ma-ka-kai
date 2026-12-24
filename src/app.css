@@ -64,6 +64,12 @@ button { cursor: pointer; }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .stack { display: flex; flex-direction: column; gap: 14px; }
 .dim { color: var(--chalk-dim); }
+/* A boxed section (home and lobby). */
+.panel {
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 14px; border-radius: 18px;
+  border: 1.5px solid var(--chalk-line); background: rgba(244, 243, 255, .06);
+}
 h2.sec { font-family: var(--body); font-weight: 600; font-size: .875rem; color: var(--chalk-dim); margin-bottom: 6px; }
 
 /* ---------- Buttons ---------- */

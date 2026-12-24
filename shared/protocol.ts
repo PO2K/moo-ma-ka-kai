@@ -3,6 +3,9 @@
  * This is the whole wire protocol: what a client may send, and what it gets back.
  */
 
+/** Observer seats in a room. */
+export const MAX_WATCHERS = 5;
+
 /** 'guess': someone has emptied their hand and players take turns naming the secret rule. */
 export type Phase = 'lobby' | 'play' | 'guess' | 'end';
 
