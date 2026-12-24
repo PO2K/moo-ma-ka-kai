@@ -42,14 +42,43 @@
   {#if !p.on}<span class="tag plain">หลุด</span>{/if}
 {/snippet}
 
-<main class="scroll">
+<main class="scroll two-col">
   <div class="stack">
+    <!-- Two groups. On a phone they dissolve into one list, with the start controls moved last. -->
+    <div class="group">
     <section class="panel invite">
       <p class="dim">ชวนเพื่อนด้วยรหัสห้องนี้</p>
       <div class="bigcode" aria-label="รหัสห้อง {room.code}">{room.code}</div>
       <button class="btn small" onclick={invite}>ส่งลิงก์ให้เพื่อน</button>
     </section>
 
+    {#if isHost}
+      <section class="panel go">
+        <div class="size">
+          <span>ไพ่คนละ</span>
+          <span class="stepper">
+            <button class="btn small" aria-label="ลดจำนวนไพ่" disabled={room.handSize <= 4} onclick={() => send({ t: 'size', n: room.handSize - 1 })}>−</button>
+            <b>{room.handSize}</b>
+            <button class="btn small" aria-label="เพิ่มจำนวนไพ่" disabled={room.handSize >= 10} onclick={() => send({ t: 'size', n: room.handSize + 1 })}>+</button>
+            <span>ใบ</span>
+          </span>
+        </div>
+        <button class="btn fill" disabled={!enough} onclick={() => send({ t: 'start' })}>เริ่มรอบ</button>
+        <p class="hint center">
+          {enough ? `${nameOf(room.judge)} จะเป็นคนรู้กฎ อีก ${seated.length - 1} คนลงไพ่` : 'ต้องมีผู้เล่นอย่างน้อย 2 คน รอเพื่อนเข้าห้องก่อน'}
+        </p>
+      </section>
+    {:else}
+      <section class="panel wait go" role="status">
+        <p><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>รอ {nameOf(room.host)} เริ่มรอบ</p>
+        <p class="hint">ไพ่คนละ {room.handSize} ใบ {nameOf(room.judge)} เป็นคนรู้กฎ</p>
+        {#if !hostOnline}
+          <button class="btn" onclick={() => send({ t: 'claimHost' })}>หัวห้องหลุดไปแล้ว ขอเป็นหัวห้องแทน</button>
+        {/if}
+      </section>
+    {/if}
+    </div>
+    <div class="group">
     <section class="panel">
       <h2 class="head">ผู้เล่น <span class="count">{seated.length} คน</span></h2>
       {#if isHost}<p class="hint">แตะที่คนเพื่อเลือกคนรู้กฎ</p>{/if}
@@ -94,35 +123,18 @@
       </ul>
     </section>
 
-    {#if isHost}
-      <section class="panel">
-        <div class="size">
-          <span>ไพ่คนละ</span>
-          <span class="stepper">
-            <button class="btn small" aria-label="ลดจำนวนไพ่" disabled={room.handSize <= 4} onclick={() => send({ t: 'size', n: room.handSize - 1 })}>−</button>
-            <b>{room.handSize}</b>
-            <button class="btn small" aria-label="เพิ่มจำนวนไพ่" disabled={room.handSize >= 10} onclick={() => send({ t: 'size', n: room.handSize + 1 })}>+</button>
-            <span>ใบ</span>
-          </span>
-        </div>
-        <button class="btn fill" disabled={!enough} onclick={() => send({ t: 'start' })}>เริ่มรอบ</button>
-        <p class="hint center">
-          {enough ? `${nameOf(room.judge)} จะเป็นคนรู้กฎ อีก ${seated.length - 1} คนลงไพ่` : 'ต้องมีผู้เล่นอย่างน้อย 2 คน รอเพื่อนเข้าห้องก่อน'}
-        </p>
-      </section>
-    {:else}
-      <section class="panel wait" role="status">
-        <p><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>รอ {nameOf(room.host)} เริ่มรอบ</p>
-        <p class="hint">ไพ่คนละ {room.handSize} ใบ {nameOf(room.judge)} เป็นคนรู้กฎ</p>
-        {#if !hostOnline}
-          <button class="btn" onclick={() => send({ t: 'claimHost' })}>หัวห้องหลุดไปแล้ว ขอเป็นหัวห้องแทน</button>
-        {/if}
-      </section>
-    {/if}
+    </div>
   </div>
 </main>
 
 <style>
+  .group { display: contents; }
+  .go { order: 1; }
+  /* Desktop: invite and start on the left, the seats on the right. */
+  @media (min-width: 900px) {
+    .group { display: flex; flex-direction: column; gap: 14px; }
+    .go { order: 0; }
+  }
   .invite { align-items: center; text-align: center; gap: 6px; }
   .invite .btn { margin-top: 10px; }
   .bigcode { font-family: var(--display); font-size: clamp(3.5rem, 20vw, 5rem); line-height: 1; letter-spacing: .1em; margin-right: -.1em; }

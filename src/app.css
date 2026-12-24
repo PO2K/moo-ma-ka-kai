@@ -49,6 +49,12 @@ body {
 /* The play screen has a side panel on desktop, so it may grow wider (see Play.svelte). */
 @media (min-width: 900px) {
   #app:has(.play-screen) { max-width: 1200px; }
+  /* Home and lobby: two columns side by side, so the whole screen shows without scrolling. */
+  #app:has(.two-col) { max-width: 1040px; }
+  .two-col > .stack {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 16px 36px; align-items: center;
+    min-height: 100%; align-content: center;
+  }
 }
 h1, h2 { font-family: var(--display); font-weight: 700; margin: 0; line-height: 1.25; }
 p { margin: 0; }

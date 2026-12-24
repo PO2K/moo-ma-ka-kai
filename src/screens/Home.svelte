@@ -32,7 +32,7 @@
   }
 </script>
 
-<main class="scroll home">
+<main class="scroll home two-col">
   <div class="stack">
     <header class="hero">
       <div class="fan" aria-hidden="true">
@@ -47,6 +47,8 @@
       </ul>
     </header>
 
+    <!-- The two steps: the right-hand column on desktop. -->
+    <div class="stack steps">
     <section class="panel">
       <h2 class="step"><span class="n">1</span>คุณชื่ออะไร</h2>
       <input id="nm" class="field" class:bad={noName} maxlength="16" placeholder="ชื่อเล่น เช่น พี" autocomplete="nickname" aria-label="ชื่อเล่นของคุณ"
@@ -89,7 +91,9 @@
       {/if}
     </section>
 
-    <section>
+    </div>
+
+    <section class="how">
       <h2 class="sec">เกมนี้เล่นยังไง</h2>
       <ol class="glance">
         <li><b>1 คนรู้กฎลับ</b>เช่น "เลขคู่กับเลขคี่ต้องสลับกัน"</li>
@@ -155,4 +159,11 @@
   }
   .glance b { color: var(--chalk); font-weight: 600; }
   summary { cursor: pointer; font-size: .875rem; color: var(--chalk-dim); text-decoration: underline; }
+
+  /* Desktop: title and how-to on the left, the two steps on the right. */
+  @media (min-width: 900px) {
+    .hero { grid-column: 1; grid-row: 1; align-self: end; }
+    .how { grid-column: 1; grid-row: 2; align-self: start; }
+    .steps { grid-column: 2; grid-row: 1 / span 2; }
+  }
 </style>
