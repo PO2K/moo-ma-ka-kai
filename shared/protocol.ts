@@ -17,6 +17,8 @@ export interface PlayerInfo {
   name: string;
   /** Has an open connection right now. */
   on: boolean;
+  /** Chose to only watch: is dealt no cards and cannot be the judge, until they switch it off. */
+  watch: boolean;
 }
 
 export interface LogEntry {
@@ -103,6 +105,8 @@ export interface View {
 export type ClientMsg =
   | { t: 'hello'; token: string; name: string }
   | { t: 'judge'; id: string }
+  /** Take or give up an observer seat. It counts from the next round that is dealt. */
+  | { t: 'watch'; on: boolean }
   | { t: 'size'; n: number }
   | { t: 'start' }
   /** Put forward one or more cards, in the order they should be checked. */

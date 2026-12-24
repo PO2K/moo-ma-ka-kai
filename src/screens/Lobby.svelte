@@ -7,7 +7,9 @@
 
   const isHost = $derived(room.host === room.me);
   const hostOnline = $derived(room.players.find((p) => p.id === room.host)?.on ?? false);
-  const enough = $derived(room.players.length >= 2);
+  const me = $derived(room.players.find((p) => p.id === room.me));
+  /** A round needs the judge and one player; observers do not count. */
+  const enough = $derived(room.players.filter((p) => !p.watch).length >= 2);
 </script>
 
 {#snippet badges(p: View['players'][number])}
@@ -15,6 +17,7 @@
   <span class="badges">
     {#if !p.on}<span class="tag plain">หลุด</span>{/if}
     {#if p.id === room.host}<span class="tag plain">หัวห้อง</span>{/if}
+    {#if p.watch}<span class="tag plain">ผู้ชม</span>{/if}
     {#if p.id === room.judge}<span class="tag">คนรู้กฎ</span>{/if}
   </span>
 {/snippet}
@@ -35,7 +38,7 @@
           {#if isHost}
             <!-- The host taps a row to hand the judge seat to that person. -->
             <li class="bare">
-              <button class:is-judge={p.id === room.judge} onclick={() => p.id !== room.judge && send({ t: 'judge', id: p.id })}>
+              <button class:is-judge={p.id === room.judge} disabled={p.watch} onclick={() => p.id !== room.judge && send({ t: 'judge', id: p.id })}>
                 {@render badges(p)}
               </button>
             </li>
@@ -44,6 +47,11 @@
           {/if}
         {/each}
       </ul>
+      {#if me}
+        <button class="linkbtn watch" onclick={() => send({ t: 'watch', on: !me.watch })}>
+          {me.watch ? 'กลับมาเล่นด้วย' : 'ขอดูเฉยๆ (เป็นผู้ชม)'}
+        </button>
+      {/if}
     </div>
 
     {#if isHost}
@@ -57,7 +65,7 @@
         </span>
       </div>
       <button class="btn fill" disabled={!enough} onclick={() => send({ t: 'start' })}>
-        {enough ? 'เริ่มรอบ' : 'รอเพื่อนเข้าห้อง'}
+        {enough ? 'เริ่มรอบ' : 'ต้องมีคนเล่นอย่างน้อย 2 คน'}
       </button>
     {:else}
       <p class="dim">รอหัวห้องเริ่มรอบ</p>
@@ -71,6 +79,8 @@
 <style>
   .bigcode { font-family: var(--display); font-size: clamp(3.5rem, 22vw, 6rem); line-height: 1; letter-spacing: .06em; }
   .badges { display: flex; gap: 6px; }
+  .watch { margin-top: 10px; }
+  .people button:disabled { opacity: 1; cursor: default; }
   .size { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
   .stepper { display: inline-flex; align-items: center; gap: 12px; }
   .stepper b { font-family: var(--display); font-weight: 700; font-size: 1.5rem; min-width: 1.4em; text-align: center; }

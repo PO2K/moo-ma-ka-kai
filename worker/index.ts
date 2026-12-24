@@ -31,7 +31,7 @@ interface RoomState {
   code: string;
   seq: number;                              // counter for public player ids
   tokens: Record<string, string>;           // private device token -> public player id
-  players: Record<string, { name: string; t: number }>;
+  players: Record<string, { name: string; t: number; watch?: boolean }>;
   host: string;
   judge: string;
   phase: Phase;
@@ -221,8 +221,16 @@ export class Room extends DurableObject<Env> {
       case "judge": // host picks who knows the rule
         need(isHost && s.phase === "lobby", "เฉพาะหัวห้องเลือกคนรู้กฎได้");
         need(!!s.players[msg.id], "ไม่พบผู้เล่นคนนี้");
+        need(!s.players[msg.id].watch, "คนนี้เป็นผู้ชม เป็นคนรู้กฎไม่ได้");
         s.judge = msg.id;
         break;
+
+      case "watch": { // anyone takes or gives up an observer seat; it counts from the next deal
+        need(!isJudge || s.phase === "lobby", "คนรู้กฎเปลี่ยนเป็นผู้ชมได้หลังจบรอบ");
+        s.players[pid].watch = !!msg.on;
+        if (s.phase === "lobby") this.seatJudge();
+        break;
+      }
 
       case "size":
         need(isHost && s.phase === "lobby", "เฉพาะหัวห้องปรับจำนวนไพ่ได้");
@@ -322,7 +330,10 @@ export class Room extends DurableObject<Env> {
       case "lobby": { // host returns everyone to the lobby; judge seat moves on
         need(isHost && s.phase !== "lobby", "เฉพาะหัวห้องเริ่มรอบใหม่ได้");
         const ids = this.sortedIds();
-        s.judge = ids[(ids.indexOf(s.judge) + 1) % ids.length] ?? s.host;
+        const from = ids.indexOf(s.judge);
+        // The seat moves to the next person who is not just watching.
+        const next = [...ids.slice(from + 1), ...ids.slice(0, from + 1)].find((id) => !s.players[id].watch);
+        s.judge = next ?? s.host;
         s.phase = "lobby";
         s.pending = null;
         s.guess = null;
@@ -355,10 +366,11 @@ export class Room extends DurableObject<Env> {
   private deal(): void {
     const s = this.s!;
     const ids = this.sortedIds();
-    if (!s.players[s.judge]) s.judge = s.host;
-    // Turn order runs round the table starting with the player after the judge.
+    this.seatJudge();
+    if (s.players[s.judge]?.watch) throw new GameError("ทุกคนเป็นผู้ชม ต้องมีคนรู้กฎ 1 คน");
+    // Turn order runs round the table starting with the player after the judge. Observers get no seat.
     const seat = ids.indexOf(s.judge);
-    const order = [...ids.slice(seat + 1), ...ids.slice(0, seat)];
+    const order = [...ids.slice(seat + 1), ...ids.slice(0, seat)].filter((id) => !s.players[id].watch);
     if (order.length < 1) throw new GameError("ต้องมีคนเล่นอย่างน้อย 1 คนนอกจากคนรู้กฎ");
 
     const deck = shuffle(fullDeck());
@@ -463,6 +475,14 @@ export class Room extends DurableObject<Env> {
 
   /* ---------- plumbing ---------- */
 
+  /** Keep the judge seat on someone who is in the room and not just watching, if there is such a person. */
+  private seatJudge(): void {
+    const s = this.s!;
+    const fits = (id: string) => !!s.players[id] && !s.players[id].watch;
+    if (fits(s.judge)) return;
+    s.judge = fits(s.host) ? s.host : this.sortedIds().find(fits) ?? s.host;
+  }
+
   private sortedIds(): string[] {
     const p = this.s!.players;
     return Object.keys(p).sort((a, b) => p[a].t - p[b].t);
@@ -487,7 +507,7 @@ export class Room extends DurableObject<Env> {
     const isJudge = pid === s.judge;
     return {
       code: s.code, me: pid, host: s.host, judge: s.judge, phase: s.phase, round: s.round, handSize: s.handSize,
-      players: this.sortedIds().map((id) => ({ id, name: s.players[id].name, on: online.has(id) })),
+      players: this.sortedIds().map((id) => ({ id, name: s.players[id].name, on: online.has(id), watch: !!s.players[id].watch })),
       order: s.order, counts, turn: s.turn, pile: s.pile, all: s.all, log: s.log, events: s.events ?? 0, pending: s.pending,
       deck: s.deck.length,
       // A challenger's hand lies open for everyone until the challenge is answered.

@@ -54,7 +54,7 @@
       challenge ? `${nameOf(challenge.u)} บอกว่าไม่มีใบลงได้ ถ้ามี เลือกใบที่ลงได้ให้ 1 ใบ`
       : pending ? `${nameOf(pending.u)} ลง ${pending.c.map(cardLabel).join(' → ')}`
       : `รอ ${nameOf(turnId)} ลงไพ่`)
-    : !iPlay ? 'รอบนี้คุณเป็นผู้ชม จะได้เล่นรอบถัดไป'
+    : !iPlay ? (room.players.find((p) => p.id === room.me)?.watch ? 'คุณเป็นผู้ชม' : 'รอบนี้คุณเป็นผู้ชม จะได้เล่นรอบถัดไป')
     : pending?.u === room.me ? (challenge ? 'หงายไพ่ทั้งมือแล้ว รอคนรู้กฎตัดสิน' : 'รอคนรู้กฎตัดสิน')
     : challenge ? `${nameOf(challenge.u)} บอกว่าไม่มีใบลงได้ หงายไพ่ทั้งมือให้ดู`
     : canPick ? 'ตาคุณแล้ว แตะไพ่ตามลำดับที่จะลง กี่ใบก็ได้'

@@ -17,7 +17,7 @@ export function latestSet(view: View): string[] {
   return view.pile.slice(-1);
 }
 
-/** People watching this round: they joined after the cards were dealt and play from the next round. */
+/** People watching this round: they chose an observer seat, or joined after the cards were dealt. */
 export function watchersOf(view: View): PlayerInfo[] {
   return view.players.filter((p) => p.id !== view.judge && !view.order.includes(p.id));
 }
