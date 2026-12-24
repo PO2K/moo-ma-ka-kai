@@ -46,6 +46,10 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 #app { height: 100%; display: flex; flex-direction: column; max-width: 560px; margin: 0 auto; }
+/* The play screen has a side panel on desktop, so it may grow wider (see Play.svelte). */
+@media (min-width: 900px) {
+  #app:has(.play-screen) { max-width: 1200px; }
+}
 h1, h2 { font-family: var(--display); font-weight: 700; margin: 0; line-height: 1.25; }
 p { margin: 0; }
 button, input { font: inherit; color: inherit; }

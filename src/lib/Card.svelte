@@ -8,9 +8,11 @@
     selected?: boolean;
     /** Dimmed: an older card on the pile. */
     old?: boolean;
+    /** Bordered: one of the cards accepted most recently, which the next play is measured against. */
+    latest?: boolean;
     onclick?: () => void;
   }
-  let { id, size = 'md', selected = false, old = false, onclick }: Props = $props();
+  let { id, size = 'md', selected = false, old = false, latest = false, onclick }: Props = $props();
 
   const card = $derived(parseCard(id));
 </script>
@@ -23,6 +25,7 @@
   class:tap={!!onclick}
   class:sel={selected}
   class:old
+  class:latest
   aria-label={cardLabel(id)}
   aria-pressed={onclick ? selected : undefined}
   {onclick}
@@ -65,8 +68,16 @@
   .tap { transition: transform .12s ease; }
   .sel { transform: translateY(-12px); box-shadow: 0 0 0 3px var(--ledge-ink), 0 8px 0 rgba(0, 0, 0, .25); }
   .old { opacity: .6; }
+  .latest {
+    box-shadow: 0 0 0 4px var(--chalk), 0 0 12px 4px rgba(244, 243, 255, .55);
+    animation: land .6s ease-out;
+  }
+  @keyframes land {
+    from { box-shadow: 0 0 0 4px var(--chalk), 0 0 12px 6px var(--chalk); }
+  }
 
   @media (prefers-reduced-motion: reduce) {
     .tap { transition: none; }
+    .latest { animation: none; }
   }
 </style>

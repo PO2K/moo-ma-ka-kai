@@ -1,6 +1,6 @@
 /**
- * Canvas-drawn textures for the 3D table: card faces, the card back, and the
- * name labels above each seat. Everything is drawn with the 2D canvas API so
+ * Canvas-drawn textures for the 3D table: card faces, the card back, the
+ * highlight frame and the name labels above each seat. Everything is drawn with the 2D canvas API so
  * the 3D cards match the look of the DOM cards (same fonts, colours, pictures).
  */
 import { CanvasTexture, SRGBColorSpace } from 'three';
@@ -150,6 +150,29 @@ export function backTexture(assets: Assets): CanvasTexture {
   ctx.textBaseline = 'middle';
   ctx.fillText('?', TEX_W / 2, TEX_H / 2 + 8);
 
+  return finish(canvas);
+}
+
+/** How far the highlight frame reaches beyond the card's edge, as a fraction of the card's width. */
+export const FRAME_MARGIN = 0.14;
+
+/**
+ * A glowing chalk border for the cards accepted most recently. The canvas is larger
+ * than a card by FRAME_MARGIN on every side and clear in the middle, so the card's
+ * face shows through.
+ */
+export function frameTexture(assets: Assets): CanvasTexture {
+  const m = Math.round(TEX_W * FRAME_MARGIN);
+  const [canvas, ctx] = makeCanvas(TEX_W + 2 * m, TEX_H + 2 * m);
+  ctx.strokeStyle = assets.colors.chalk;
+  ctx.shadowColor = assets.colors.chalk;
+  ctx.lineWidth = 12;
+  // Drawn twice: the second pass thickens the glow around the line.
+  for (const blur of [26, 12]) {
+    ctx.shadowBlur = blur;
+    roundRect(ctx, m - 4, m - 4, TEX_W + 8, TEX_H + 8, 38);
+    ctx.stroke();
+  }
   return finish(canvas);
 }
 

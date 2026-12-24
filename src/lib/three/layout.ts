@@ -93,6 +93,36 @@ const seatScale = (aspect: number) => 0.5 + 0.12 * narrowness(aspect);
 const pileScale = (aspect: number) => 1 + 0.2 * narrowness(aspect);
 /** Centre of the pile; `TableScene` draws the chalk circle around it. */
 export const pileZ = (aspect: number) => 0.45 - 0.85 * narrowness(aspect);
+/** Distance between neighbouring pile cards, before `pileScale`. */
+const pileSpacing = (crowded: boolean) => (crowded ? 0.42 : 0.58);
+/** The newest pile card is drawn larger than the ones before it. */
+const NEWEST_SCALE = 1.15;
+/** Cards of the pile that stay on the table. */
+const PILE_SHOWN = 5;
+
+/**
+ * Should the cards awaiting a verdict sit beside the pile, not in front of it?
+ * Only on a desktop window with a landscape canvas: that canvas is seen from a
+ * flat angle, where cards hovering in front would hide the newest pile cards.
+ * The pile then moves left of centre and the pending cards take the right.
+ * Phones keep the cards in front whatever their canvas shape.
+ */
+export function pendingBeside(aspect: number, desktop: boolean): boolean {
+  return desktop && aspect >= 1;
+}
+
+/** Sideways shift of the pile (see `pendingBeside`). */
+export const pileX = (aspect: number, desktop: boolean) => (pendingBeside(aspect, desktop) ? -1.1 : 0);
+/** Left and right edge of the space for pending cards when they sit beside the pile. Its left edge clears a full pile. */
+const RUN_LEFT = 1.0;
+const RUN_RIGHT = 3.5;
+
+/** Where the cards awaiting a verdict hover when they are in front of the pile. */
+function pendingFront(aspect: number, hasHand: boolean): { pos: Vec3; scale: number } {
+  if (!hasHand) return WATCH_PENDING;
+  const narrow = narrowness(aspect);
+  return { pos: [0, 1.25 - 0.2 * narrow, 1.75 - 0.35 * narrow], scale: 1.3 - 0.12 * narrow };
+}
 
 /**
  * Camera elevation above the table. Tall phone screens look down more steeply
@@ -104,7 +134,7 @@ export function elevationFor(aspect: number): number {
 }
 
 /** Points that must stay on screen, whatever the aspect ratio. */
-function mustFit(aspect: number, hasHand: boolean): Vector3[] {
+function mustFit(aspect: number, hasHand: boolean, desktop: boolean): Vector3[] {
   const reach = handReach(aspect);
   const d = depth(aspect);
   const near = hasHand
@@ -118,8 +148,15 @@ function mustFit(aspect: number, hasHand: boolean): Vector3[] {
         new Vector3(-1.2, WATCH_PENDING.pos[1], WATCH_PENDING.pos[2]), new Vector3(1.2, WATCH_PENDING.pos[1], WATCH_PENDING.pos[2]),
         new Vector3(0, 0.1, WATCH_PENDING.pos[2] + 1.0),
       ];
+  // With the pile and the pending cards side by side: the far edge of each, so the camera never moves as they fill up.
+  const front = pendingFront(aspect, hasHand);
+  const pileEdge = pileX(aspect, desktop) - ((PILE_SHOWN - 1) / 2) * pileSpacing(false) * pileScale(aspect) - 0.6;
+  const side = pendingBeside(aspect, desktop)
+    ? [new Vector3(RUN_RIGHT, front.pos[1], front.pos[2]), new Vector3(pileEdge, 0.05, pileZ(aspect))]
+    : [];
   return [
     ...near,
+    ...side,
     new Vector3(-2.75, 0.6, -1.4 * d), new Vector3(2.75, 0.6, -1.4 * d),     // side seats and labels
     new Vector3(0, 1.0, -2.9 * d - 0.2 - LABEL_BACK),                                    // far seat label
   ];
@@ -131,12 +168,12 @@ export function holdsCards(view: View | null): boolean {
 }
 
 /** Aim the camera at the table and pull back just far enough to fit everything. */
-export function fitCamera(camera: PerspectiveCamera, aspect: number, hasHand = true): void {
+export function fitCamera(camera: PerspectiveCamera, aspect: number, hasHand = true, desktop = false): void {
   const elevation = elevationFor(aspect);
   // Without a hand along the near edge, look further back so the table stays centred.
   const target = new Vector3(0, 0.2, hasHand ? 0.35 : -0.45);
   const dir = new Vector3(0, Math.sin(elevation), Math.cos(elevation));
-  const points = mustFit(aspect, hasHand);
+  const points = mustFit(aspect, hasHand, desktop);
   camera.aspect = aspect;
   camera.updateProjectionMatrix();
 
@@ -203,12 +240,12 @@ export function seatPose(seat: Seat, aspect: number, offset = 0, lift = 0): Pose
   };
 }
 
-export function computeLayout(view: View, sel: string[], aspect: number): Layout {
+/** `desktop`: the window is desktop-sized (see `pendingBeside`). */
+export function computeLayout(view: View, sel: string[], aspect: number, desktop = false): Layout {
   const slots: CardSlot[] = [];
   const seats = seatsFor(view, aspect);
   const tilt = elevationFor(aspect) * 0.86; // lean cards back so they face the camera
   const pendingCards = view.pending?.c ?? [];
-  const narrow = narrowness(aspect);
 
   // --- Opponents: a small face-down fan per seat ---
   const crowded = seats.length > CROWDED;
@@ -224,16 +261,17 @@ export function computeLayout(view: View, sel: string[], aspect: number): Layout
   }
 
   // --- Pile: the last five accepted cards in a row, newest on the right and on top ---
-  const recent = view.pile.slice(-5);
+  const recent = view.pile.slice(-PILE_SHOWN);
   const pile = pileScale(aspect);
   const pileAt = pileZ(aspect);
+  const pileLeft = pileX(aspect, desktop);
   recent.forEach((card, i) => {
     const latest = i === recent.length - 1;
     slots.push({
       key: `c:${card}`, card, zone: 'pile', owner: null,
-      pos: [(i - (recent.length - 1) / 2) * (crowded ? 0.42 : 0.58) * pile, 0.012 * (i + 1), pileAt],
+      pos: [pileLeft + (i - (recent.length - 1) / 2) * pileSpacing(crowded) * pile, 0.012 * (i + 1), pileAt],
       rot: [FACE_UP, jitter(card), 0],
-      scale: (latest ? 1.15 : 0.85) * pile,
+      scale: (latest ? NEWEST_SCALE : 0.85) * pile,
     });
   });
 
@@ -241,18 +279,21 @@ export function computeLayout(view: View, sel: string[], aspect: number): Layout
   if (view.pending) {
     const who = view.pending.u;
     const from = seats.find((s) => s.id === who);
-    // Kept in front of the pile: players need to compare the cards with the ones already accepted.
-    const base = holdsCards(view)
-      ? { pos: [0, 1.25 - 0.2 * narrow, 1.75 - 0.35 * narrow] as Vec3, scale: 1.3 - 0.12 * narrow }
-      : WATCH_PENDING;
+    // Kept near the pile: players need to compare the cards with the ones already accepted.
+    const base = pendingFront(aspect, holdsCards(view));
     const n = pendingCards.length;
     const shrink = n > 2 ? Math.max(0.6, 1 - 0.1 * (n - 2)) : 1; // a long run uses smaller cards
-    const gap = Math.min(0.8 * base.scale * shrink, (2 * handSpan(aspect)) / Math.max(n - 1, 1));
+    const scale = base.scale * shrink;
+    const beside = pendingBeside(aspect, desktop);
+    // In front: centred, as wide as the hand. Beside: from the pile's right-hand neighbour to the table's edge.
+    const room = beside ? RUN_RIGHT - RUN_LEFT - scale * CARD_W : 2 * handSpan(aspect);
+    const gap = Math.min(0.8 * scale, room / Math.max(n - 1, 1));
+    const first = beside ? RUN_LEFT + (scale * CARD_W) / 2 : base.pos[0] - ((n - 1) / 2) * gap;
     pendingCards.forEach((card, i) => {
       slots.push({
         key: `c:${card}`, card, zone: 'pending', owner: who,
-        pos: [base.pos[0] + (i - (n - 1) / 2) * gap, base.pos[1], base.pos[2] + i * 0.014],
-        scale: base.scale * shrink,
+        pos: [first + i * gap, base.pos[1], base.pos[2] + i * 0.014],
+        scale,
         rot: [-tilt, 0, 0], bob: true,
         spawn: from ? seatPose(from, aspect) : undefined,
       });

@@ -5,15 +5,21 @@
   - 3D (default): a three.js table — pile, pending card, opponents and your hand are all in the scene.
   - 2D: the original DOM board, used if WebGL is unavailable or the player prefers it.
   The ledge at the bottom holds the status line and the buttons for your role.
+
+  On a desktop-width window (900px and up) a side panel joins the board: players,
+  observers and recent plays. Things the panel shows are then hidden on the board
+  (the `narrow` class), so nothing appears twice.
 -->
 <script lang="ts">
   import type { LogEntry, View } from '../../shared/protocol';
+  import Avatar from '../lib/Avatar.svelte';
   import Card from '../lib/Card.svelte';
   import MiniCard from '../lib/MiniCard.svelte';
   import PileAll from '../lib/PileAll.svelte';
   import { cardLabel } from '../lib/cards';
   import { game, nameOf, send, toast } from '../lib/game.svelte';
   import { store } from '../lib/storage';
+  import { latestSet, watchersOf } from '../lib/table';
 
   let { room }: { room: View } = $props();
 
@@ -27,6 +33,13 @@
   const canPick = $derived(turnId === room.me && !pending);
   const recentPile = $derived(room.pile.slice(-5));
   const recentLog = $derived(room.log.slice(-6).reverse());
+  const sideLog = $derived(room.log.slice(-8).reverse());
+  /** The cards accepted most recently: the ones the next play is measured against. */
+  const latest = $derived(latestSet(room));
+  const watchers = $derived(watchersOf(room));
+  const isOn = (id: string) => room.players.find((p) => p.id === id)?.on ?? false;
+  /** Who the table is waiting for: the player to move, or the one naming the rule. */
+  const activeId = $derived(room.guess ? room.guess.who : room.order[room.turn]);
 
   /** Someone has emptied their hand and the rule is being guessed. */
   const guess = $derived(room.guess);
@@ -41,7 +54,7 @@
       challenge ? `${nameOf(challenge.u)} บอกว่าไม่มีใบลงได้ ถ้ามี เลือกใบที่ลงได้ให้ 1 ใบ`
       : pending ? `${nameOf(pending.u)} ลง ${pending.c.map(cardLabel).join(' → ')}`
       : `รอ ${nameOf(turnId)} ลงไพ่`)
-    : !iPlay ? 'รอบนี้เริ่มไปแล้ว คุณจะได้เล่นรอบถัดไป'
+    : !iPlay ? 'รอบนี้คุณเป็นผู้ชม จะได้เล่นรอบถัดไป'
     : pending?.u === room.me ? (challenge ? 'หงายไพ่ทั้งมือแล้ว รอคนรู้กฎตัดสิน' : 'รอคนรู้กฎตัดสิน')
     : challenge ? `${nameOf(challenge.u)} บอกว่าไม่มีใบลงได้ หงายไพ่ทั้งมือให้ดู`
     : canPick ? 'ตาคุณแล้ว แตะไพ่ตามลำดับที่จะลง กี่ใบก็ได้'
@@ -177,6 +190,29 @@
   {/if}
 {/snippet}
 
+<!-- Phones only (the desktop panel lists observers). Sits in the row of links, so it costs the 3D table no height. -->
+{#snippet watcherLine()}
+  {#if watchers.length}
+    <ul class="watchers narrow" aria-label="ผู้ชม">
+      <li class="dim">ผู้ชม</li>
+      {#each watchers as p (p.id)}
+        <li><Avatar />{p.name}{p.id === room.me ? ' (คุณ)' : ''}{p.on ? '' : ' (หลุด)'}</li>
+      {/each}
+    </ul>
+  {/if}
+{/snippet}
+
+{#snippet logRow(entry: LogEntry)}
+  <li>
+    <span class="who">{nameOf(entry.u)}</span>
+    <span class="cards">
+      {#if entry.k === 'challenge'}<span class="dim">หงายมือ</span>{/if}
+      {#each entry.c as c (c)}<MiniCard id={c} />{/each}
+    </span>
+    <span class={entry.ok ? 'v-ok' : 'v-no'}>{outcome(entry)}</span>
+  </li>
+{/snippet}
+
 {#snippet boardLinks()}
   <div class="links">
     <button class="linkbtn" onclick={() => (showAll = true)}>ดูไพ่ที่ผ่านทั้งหมด ({room.all.length})</button>
@@ -184,9 +220,12 @@
     {#if !iJudge && room.host === room.me}
       <button class="linkbtn" onclick={cancelRound}>ยกเลิกรอบนี้</button>
     {/if}
+    {@render watcherLine()}
   </div>
 {/snippet}
 
+<div class="play-screen">
+<div class="cols">
 {#if use3d}
   <!-- ============ 3D board ============ -->
   <main class="main3d">
@@ -223,7 +262,7 @@
   <main class="scroll">
     <div class="stack">
       <!-- Everyone's card count; the current turn is highlighted. -->
-      <div class="chips">
+      <div class="chips narrow">
         <span class="chip judge">{nameOf(room.judge)} รู้กฎ</span>
         <span class="chip">กองจั่ว<b>{room.deck}</b></span>
         {#each room.order as id (id)}
@@ -239,8 +278,8 @@
         <h2 class="sec">ไพ่ที่ผ่านแล้ว ใบล่าสุดอยู่ขวาสุด</h2>
         <div class="pile">
           {#each recentPile as c, i (c)}
-            {@const latest = i === recentPile.length - 1}
-            <Card id={c} size={latest ? 'lg' : 'sm'} old={!latest} />
+            {@const top = i === recentPile.length - 1}
+            <Card id={c} size={top ? 'lg' : 'sm'} old={!top && !latest.includes(c)} latest={latest.includes(c)} />
           {/each}
         </div>
       </div>
@@ -266,18 +305,11 @@
       {/if}
 
       {#if recentLog.length}
-        <div>
+        <div class="narrow">
           <h2 class="sec">ที่ลงไปล่าสุด</h2>
           <ul class="log">
             {#each recentLog as entry}
-              <li>
-                <span class="who">{nameOf(entry.u)}</span>
-                <span class="cards">
-                  {#if entry.k === 'challenge'}<span class="dim">หงายมือ</span>{/if}
-                  {#each entry.c as c (c)}<MiniCard id={c} />{/each}
-                </span>
-                <span class={entry.ok ? 'v-ok' : 'v-no'}>{outcome(entry)}</span>
-              </li>
+              {@render logRow(entry)}
             {/each}
           </ul>
         </div>
@@ -287,6 +319,63 @@
     </div>
   </main>
 {/if}
+
+  <!-- ============ Side panel (desktop only) ============ -->
+  <aside class="side" aria-label="ผู้เล่นและไพ่ที่ลงไปแล้ว">
+    <section>
+      <h2 class="sec">ผู้เล่น</h2>
+      <ul class="roster">
+        {#each room.order as id (id)}
+          <li class:turn={id === activeId} aria-current={id === activeId ? 'true' : undefined}>
+            <span class="mark" aria-hidden="true">{id === activeId ? '▶' : ''}</span>
+            <span class="who">{nameOf(id)}{id === room.me ? ' (คุณ)' : ''}</span>
+            {#if !isOn(id)}<span class="tag plain">หลุด</span>{/if}
+            <span class="count">{room.counts[id] ?? 0} ใบ</span>
+          </li>
+        {/each}
+        <li>
+          <span class="mark" aria-hidden="true"></span>
+          <span class="who">{nameOf(room.judge)}{iJudge ? ' (คุณ)' : ''}</span>
+          {#if !isOn(room.judge)}<span class="tag plain">หลุด</span>{/if}
+          <span class="tag">คนรู้กฎ</span>
+        </li>
+        <li class="dim">
+          <span class="mark" aria-hidden="true"></span>
+          <span class="who">กองจั่ว</span>
+          <span class="count">{room.deck} ใบ</span>
+        </li>
+      </ul>
+    </section>
+
+    {#if watchers.length}
+      <section>
+        <h2 class="sec">ผู้ชม</h2>
+        <ul class="roster">
+          {#each watchers as p (p.id)}
+            <li>
+              <Avatar />
+              <span class="who">{p.name}{p.id === room.me ? ' (คุณ)' : ''}</span>
+              {#if !p.on}<span class="tag plain">หลุด</span>{/if}
+            </li>
+          {/each}
+        </ul>
+      </section>
+    {/if}
+
+    <section>
+      <h2 class="sec">ที่ลงไปล่าสุด</h2>
+      {#if sideLog.length}
+        <ul class="log">
+          {#each sideLog as entry}
+            {@render logRow(entry)}
+          {/each}
+        </ul>
+      {:else}
+        <p class="dim">ยังไม่มีใครลงไพ่</p>
+      {/if}
+    </section>
+  </aside>
+</div>
 
 {#if showAll}
   <PileAll cards={room.all} onclose={() => (showAll = false)} />
@@ -362,11 +451,20 @@
     </div>
   {/if}
 </footer>
+</div>
 
 <style>
   /* ---------- Shared ---------- */
+  .play-screen { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .cols { flex: 1; min-height: 0; display: flex; }
+  .cols > main { min-width: 0; }
+  .watchers {
+    list-style: none; margin: 0; padding: 0;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: .875rem;
+  }
+  .watchers li { display: flex; align-items: center; gap: 5px; }
   .tools { margin-top: 10px; }
-  .links { display: flex; gap: 18px; flex-wrap: wrap; }
+  .links { display: flex; gap: 4px 18px; flex-wrap: wrap; align-items: center; }
 
   /* ---------- 3D board ---------- */
   .main3d { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -406,7 +504,7 @@
   .chip.turn { border: 2px solid var(--chalk); background: rgba(244, 241, 230, .12); }
   .chip.judge { border-color: var(--accent); color: var(--accent); }
 
-  .pile { display: flex; align-items: flex-end; gap: 8px; min-height: 134px; overflow-x: auto; padding: 4px 2px 8px; }
+  .pile { display: flex; align-items: flex-end; gap: 8px; min-height: 166px; overflow-x: auto; padding: 18px; }
 
   .pending {
     display: flex; align-items: center; gap: 14px; padding: 12px;
@@ -448,4 +546,27 @@
   .tag { font-size: .75rem; opacity: .6; }
   .tag.yes { font-weight: 700; opacity: 1; }
   .order { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: .875rem; margin-top: 4px; }
+
+  /* ---------- Side panel: hidden on phones, a right-hand column on desktop ---------- */
+  .side { display: none; }
+  .roster { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  .roster li {
+    display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 2px 10px;
+    border: 1.5px solid transparent; border-radius: 12px; font-size: .9375rem;
+  }
+  .roster li.turn { border-color: var(--chalk); background: rgba(244, 243, 255, .12); }
+  .mark { flex: none; width: 1em; font-size: .75rem; }
+  .count { font-family: var(--display); font-weight: 700; white-space: nowrap; }
+  /* The ledge's own `.tag` (the "fits / does not fit" hint) is plain text; the panel's tags are the global pills. */
+  .roster .tag { font-size: .8125rem; opacity: 1; }
+  .side .log li { align-items: flex-start; }
+
+  @media (min-width: 900px) {
+    .side {
+      flex: none; width: 300px; overflow-y: auto;
+      display: flex; flex-direction: column; gap: 20px;
+      padding: 14px 18px 18px; border-left: 1.5px dashed var(--chalk-line);
+    }
+    .narrow { display: none; }
+  }
 </style>
