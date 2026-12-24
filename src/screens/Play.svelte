@@ -202,12 +202,13 @@
   {/if}
 {/snippet}
 
-{#snippet logRow(entry: LogEntry)}
+<!-- `pictures`: draw the cards themselves (desktop panel), not their names (the tighter phone log). -->
+{#snippet logRow(entry: LogEntry, pictures = false)}
   <li>
     <span class="who">{nameOf(entry.u)}</span>
     <span class="cards">
       {#if entry.k === 'challenge'}<span class="dim">หงายมือ</span>{/if}
-      {#each entry.c as c (c)}<MiniCard id={c} />{/each}
+      {#each entry.c as c (c)}{#if pictures}<Card id={c} size="xs" />{:else}<MiniCard id={c} />{/if}{/each}
     </span>
     <span class={entry.ok ? 'v-ok' : 'v-no'}>{outcome(entry)}</span>
   </li>
@@ -367,7 +368,7 @@
       {#if sideLog.length}
         <ul class="log">
           {#each sideLog as entry}
-            {@render logRow(entry)}
+            {@render logRow(entry, true)}
           {/each}
         </ul>
       {:else}
@@ -565,7 +566,7 @@
   .side .log li { flex-wrap: wrap; align-items: flex-start; gap: 2px 10px; }
   .side .log .who { flex: 1 1 40%; }
   .side .log .v-ok, .side .log .v-no { flex: 0 1 auto; max-width: 60%; white-space: normal; text-align: right; }
-  .side .log .cards { order: 3; flex-basis: 100%; justify-content: flex-start; }
+  .side .log .cards { order: 3; flex-basis: 100%; justify-content: flex-start; gap: 6px; padding: 2px 0 6px; }
 
   @media (min-width: 900px) {
     .side {

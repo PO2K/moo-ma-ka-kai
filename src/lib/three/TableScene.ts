@@ -16,7 +16,7 @@ import {
 } from 'three';
 import type { View } from '../../../shared/protocol';
 import { latestSet } from '../table';
-import { CARD_H, CARD_W, computeLayout, CROWDED, fitCamera, holdsCards, LABEL_BACK, pileX, pileZ, seatPose, type CardSlot, type Pose, type Seat } from './layout';
+import { CARD_H, CARD_W, computeLayout, CROWDED, fitCamera, holdsCards, LABEL_BACK, pileZ, seatPose, type CardSlot, type Pose, type Seat } from './layout';
 import { backTexture, faceTexture, frameTexture, FRAME_MARGIN, labelTexture, type Assets, type LabelKind } from './textures';
 
 interface CardObj {
@@ -404,7 +404,7 @@ export class TableScene {
     if (!w || !h) return;
     this.renderer.setSize(w, h, false);
     fitCamera(this.camera, w / h, holdsCards(this.view), this.desktop.matches);
-    this.chalkCircle.position.set(pileX(w / h, this.desktop.matches), this.chalkCircle.position.y, pileZ(w / h));
+    this.chalkCircle.position.set(0, this.chalkCircle.position.y, pileZ(w / h));
     this.apply(); // card tilt depends on the camera angle
     this.kick();
   }

@@ -104,14 +104,14 @@ const PILE_SHOWN = 5;
  * Should the cards awaiting a verdict sit beside the pile, not in front of it?
  * Only on a desktop window with a landscape canvas: that canvas is seen from a
  * flat angle, where cards hovering in front would hide the newest pile cards.
- * The pile then moves left of centre and the pending cards take the right.
+ * While cards are waiting, the pile moves left of centre and they take the right.
  * Narrower windows keep the cards in front whatever their canvas shape.
  */
 export function pendingBeside(aspect: number, desktop: boolean): boolean {
   return desktop && aspect >= 1;
 }
 
-/** Sideways shift of the pile (see `pendingBeside`). */
+/** Sideways shift of the pile while cards await a verdict beside it (see `pendingBeside`). */
 export const pileX = (aspect: number, desktop: boolean) => (pendingBeside(aspect, desktop) ? -1.1 : 0);
 /** Left and right edge of the space for pending cards when they sit beside the pile. Its left edge clears a full pile. */
 const RUN_LEFT = 1.0;
@@ -264,7 +264,8 @@ export function computeLayout(view: View, sel: string[], aspect: number, desktop
   const recent = view.pile.slice(-PILE_SHOWN);
   const pile = pileScale(aspect);
   const pileAt = pileZ(aspect);
-  const pileLeft = pileX(aspect, desktop);
+  // Centred, except while cards wait beside it: an empty right half makes the table look lopsided.
+  const pileLeft = pendingCards.length ? pileX(aspect, desktop) : 0;
   recent.forEach((card, i) => {
     const latest = i === recent.length - 1;
     slots.push({

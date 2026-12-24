@@ -4,7 +4,7 @@
 
   interface Props {
     id: string;
-    size?: 'sm' | 'md' | 'lg';
+    size?: 'xs' | 'sm' | 'md' | 'lg';
     selected?: boolean;
     /** Dimmed: an older card on the pile. */
     old?: boolean;
@@ -59,6 +59,7 @@
   .white { background: var(--c-white); }
   .lg { --w: 92px; }
   .sm { --w: 44px; }
+  .xs { --w: 38px; }
 
   .pips { position: relative; width: 64%; aspect-ratio: 1 / 1.1; margin-top: .5em; }
   .pips svg { position: absolute; aspect-ratio: 1; transform: translate(-50%, -50%); }
