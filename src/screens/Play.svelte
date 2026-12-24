@@ -38,8 +38,8 @@
   const latest = $derived(latestSet(room));
   const watchers = $derived(watchersOf(room));
   const isOn = (id: string) => room.players.find((p) => p.id === id)?.on ?? false;
-  /** Who the table is waiting for: the player to move, or the one naming the rule. */
-  const activeId = $derived(room.guess ? room.guess.who : room.order[room.turn]);
+  /** Who must act now: the one naming the rule, the judge while something awaits a ruling, else the player to move. */
+  const activeId = $derived(room.guess ? room.guess.who : room.pending ? room.judge : room.order[room.turn]);
 
   /** Someone has emptied their hand and the rule is being guessed. */
   const guess = $derived(room.guess);
@@ -190,7 +190,7 @@
   {/if}
 {/snippet}
 
-<!-- Phones only (the desktop panel lists observers). Sits in the row of links, so it costs the 3D table no height. -->
+<!-- Phones only (the desktop panel lists observers). Shares the row of links, to take as little height from the 3D table as it can. -->
 {#snippet watcherLine()}
   {#if watchers.length}
     <ul class="watchers narrow" aria-label="ผู้ชม">
@@ -333,8 +333,8 @@
             <span class="count">{room.counts[id] ?? 0} ใบ</span>
           </li>
         {/each}
-        <li>
-          <span class="mark" aria-hidden="true"></span>
+        <li class:turn={room.judge === activeId} aria-current={room.judge === activeId ? 'true' : undefined}>
+          <span class="mark" aria-hidden="true">{room.judge === activeId ? '▶' : ''}</span>
           <span class="who">{nameOf(room.judge)}{iJudge ? ' (คุณ)' : ''}</span>
           {#if !isOn(room.judge)}<span class="tag plain">หลุด</span>{/if}
           <span class="tag">คนรู้กฎ</span>
@@ -464,7 +464,7 @@
   }
   .watchers li { display: flex; align-items: center; gap: 5px; }
   .tools { margin-top: 10px; }
-  .links { display: flex; gap: 4px 18px; flex-wrap: wrap; align-items: center; }
+  .links { display: flex; gap: 18px; flex-wrap: wrap; align-items: center; }
 
   /* ---------- 3D board ---------- */
   .main3d { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -504,7 +504,7 @@
   .chip.turn { border: 2px solid var(--chalk); background: rgba(244, 241, 230, .12); }
   .chip.judge { border-color: var(--accent); color: var(--accent); }
 
-  .pile { display: flex; align-items: flex-end; gap: 8px; min-height: 166px; overflow-x: auto; padding: 18px; }
+  .pile { display: flex; align-items: flex-end; gap: 8px; min-height: 158px; overflow-x: auto; padding: 14px; }
 
   .pending {
     display: flex; align-items: center; gap: 14px; padding: 12px;
@@ -529,6 +529,8 @@
 
   /* ---------- The wooden ledge ---------- */
   .ledge {
+    /* Above the 3D stage: on a short phone the stage's minimum height pushes it down over the ledge. */
+    position: relative; z-index: 1;
     flex: none; background: var(--ledge); color: var(--ledge-ink);
     border-top: 5px solid var(--ledge-edge);
     padding: 10px 14px 14px;
@@ -557,9 +559,13 @@
   .roster li.turn { border-color: var(--chalk); background: rgba(244, 243, 255, .12); }
   .mark { flex: none; width: 1em; font-size: .75rem; }
   .count { font-family: var(--display); font-weight: 700; white-space: nowrap; }
-  /* The ledge's own `.tag` (the "fits / does not fit" hint) is plain text; the panel's tags are the global pills. */
+  /* The `.tag` rule above shrinks and dims the ledge's "fits / does not fit" pills; the panel's tags keep the global look. */
   .roster .tag { font-size: .8125rem; opacity: 1; }
-  .side .log li { align-items: flex-start; }
+  /* The panel is narrow: name and outcome share a line, the cards go on the next, and a long outcome wraps. */
+  .side .log li { flex-wrap: wrap; align-items: flex-start; gap: 2px 10px; }
+  .side .log .who { flex: 1 1 40%; }
+  .side .log .v-ok, .side .log .v-no { flex: 0 1 auto; max-width: 60%; white-space: normal; text-align: right; }
+  .side .log .cards { order: 3; flex-basis: 100%; justify-content: flex-start; }
 
   @media (min-width: 900px) {
     .side {

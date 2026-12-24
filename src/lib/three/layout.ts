@@ -105,7 +105,7 @@ const PILE_SHOWN = 5;
  * Only on a desktop window with a landscape canvas: that canvas is seen from a
  * flat angle, where cards hovering in front would hide the newest pile cards.
  * The pile then moves left of centre and the pending cards take the right.
- * Phones keep the cards in front whatever their canvas shape.
+ * Narrower windows keep the cards in front whatever their canvas shape.
  */
 export function pendingBeside(aspect: number, desktop: boolean): boolean {
   return desktop && aspect >= 1;
