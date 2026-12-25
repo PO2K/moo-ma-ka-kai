@@ -7,6 +7,7 @@
  * automatically when a new view arrives.
  */
 import type { ClientMsg, ServerMsg, View } from '../../shared/protocol';
+import { armAudio, cuesFor, playCues } from './sound';
 import { deviceToken, store } from './storage';
 
 type Link = 'idle' | 'connecting' | 'open' | 'retry';
@@ -18,11 +19,15 @@ export const game = $state({
   /** Latest view from the server; null until the first one arrives. */
   room: null as View | null,
   link: 'idle' as Link,
-  /** Card currently selected in hand. */
-  sel: null as string | null,
+  /** Cards selected in hand, in the order they will be played. */
+  sel: [] as string[],
   /** A room is being created. */
   busy: false,
   toast: '',
+  /** Set for a few seconds when someone has just named the rule; drives the celebration overlay. */
+  party: null as { who: string; rule: string } | null,
+  /** Notification sounds are on (remembered per device). */
+  sound: store.get('knr-sound') !== 'off',
 });
 
 let ws: WebSocket | null = null;
@@ -47,6 +52,12 @@ export function toast(message: string): void {
   toastTimer = setTimeout(() => (game.toast = ''), 3800);
 }
 
+export function toggleSound(): void {
+  game.sound = !game.sound;
+  store.set('knr-sound', game.sound ? 'on' : 'off');
+  if (game.sound) playCues(['pass']); // lets the player hear that it works
+}
+
 /* ---------- Connection ---------- */
 
 function connect(): void {
@@ -68,9 +79,14 @@ function connect(): void {
     if (msg.t === 'state') {
       retries = 0;
       game.link = 'open';
+      // A guess just ended the round: celebrate. Not on reload, when the round was already over.
+      if (game.room?.phase === 'guess' && msg.s.phase === 'end' && msg.s.winner && msg.s.reveal) {
+        game.party = { who: msg.s.winner, rule: msg.s.reveal };
+      }
+      if (game.sound) playCues(cuesFor(game.room, msg.s));
       game.room = msg.s;
-      // Drop a selection that is no longer in hand.
-      if (game.sel && !msg.s.hand.includes(game.sel)) game.sel = null;
+      // Drop selected cards that are no longer in hand.
+      if (game.sel.some((c) => !msg.s.hand.includes(c))) game.sel = game.sel.filter((c) => msg.s.hand.includes(c));
     } else if (msg.code === 'notfound') {
       const code = game.code;
       goHome();
@@ -111,7 +127,7 @@ export function enterRoom(code: string): void {
   game.code = code;
   game.screen = 'room';
   game.room = null;
-  game.sel = null;
+  game.sel = [];
   retries = 0;
   store.set('knr-code', code);
   location.hash = 'room-' + code;
@@ -141,7 +157,8 @@ export function goHome(): void {
   game.screen = 'home';
   game.code = '';
   game.room = null;
-  game.sel = null;
+  game.sel = [];
+  game.party = null;
   game.link = 'idle';
   store.del('knr-code');
   location.hash = '';
@@ -156,6 +173,8 @@ export function leaveRoom(): void {
 
 /** Call once at startup. */
 export function boot(): void {
+  armAudio();
+
   // Reopen the room from the link or the last visit, if we already have a name.
   const code = codeFromHash() || store.get('knr-code');
   if (code && game.name) enterRoom(code);

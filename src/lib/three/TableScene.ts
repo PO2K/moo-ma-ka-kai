@@ -10,13 +10,14 @@
  */
 import {
   AmbientLight, BoxGeometry, CircleGeometry, CylinderGeometry, DirectionalLight, Mesh,
-  MeshBasicMaterial, MeshLambertMaterial, PCFShadowMap, PerspectiveCamera, Raycaster,
+  MeshBasicMaterial, MeshLambertMaterial, PCFShadowMap, PerspectiveCamera, PlaneGeometry, Raycaster,
   RingGeometry, Scene, Sprite, SpriteMaterial, Vector2, WebGLRenderer,
   type CanvasTexture, type Material,
 } from 'three';
 import type { View } from '../../../shared/protocol';
+import { latestSet } from '../table';
 import { CARD_H, CARD_W, computeLayout, CROWDED, fitCamera, holdsCards, LABEL_BACK, pileZ, seatPose, type CardSlot, type Pose, type Seat } from './layout';
-import { backTexture, faceTexture, labelTexture, type Assets, type LabelKind } from './textures';
+import { backTexture, faceTexture, frameTexture, FRAME_MARGIN, labelTexture, type Assets, type LabelKind } from './textures';
 
 interface CardObj {
   mesh: Mesh;
@@ -36,6 +37,8 @@ interface LabelObj {
 
 const CARD_THICKNESS = 0.016;
 const LABEL_HEIGHT = 0.6;
+/** Seconds the highlight frames take to settle after new cards are accepted. */
+const FRAME_PULSE = 0.6;
 
 export class TableScene {
   private readonly renderer: WebGLRenderer;
@@ -53,10 +56,21 @@ export class TableScene {
   private readonly cards = new Map<string, CardObj>();
   private readonly labels = new Map<string, LabelObj>();
   private readonly turnRing: Mesh;
+  /** Glowing borders for the cards accepted most recently; each rides along as a child of its card's mesh. */
+  private readonly glows: Mesh[] = [];
+  private readonly glowGeometry: PlaneGeometry;
+  private readonly glowMaterial: MeshBasicMaterial;
+  /** The cards currently bordered, joined, to notice when the set changes. */
+  private framed = '';
+  /** Seconds left of the frames' landing pulse. */
+  private framePulse = 0;
+  private readonly calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  /** Desktop-sized window: the same breakpoint at which Play.svelte shows its side panel. */
+  private readonly desktop = window.matchMedia('(min-width: 900px)');
   private chalkCircle!: Mesh;
 
   private view: View | null = null;
-  private sel: string | null = null;
+  private sel: string[] = [];
   private seats: Seat[] = [];
   private frame = 0;
   private lastTime = 0;
@@ -81,6 +95,10 @@ export class TableScene {
 
     this.buildRoom();
     this.turnRing = this.buildTurnRing();
+    const margin = 2 * FRAME_MARGIN * CARD_W;
+    this.glowGeometry = this.track(new PlaneGeometry(CARD_W + margin, CARD_H + margin));
+    // Unlit, so the border stays bright whatever the lighting.
+    this.glowMaterial = this.track(new MeshBasicMaterial({ map: this.track(frameTexture(assets)), transparent: true, depthWrite: false }));
 
     canvas.addEventListener('pointerdown', this.onPointerDown);
     canvas.addEventListener('pointerup', this.onPointerUp);
@@ -91,7 +109,7 @@ export class TableScene {
   }
 
   /** Show a new game view and/or selection. */
-  update(view: View, sel: string | null): void {
+  update(view: View, sel: string[]): void {
     this.view = view;
     this.sel = sel;
     this.apply();
@@ -174,6 +192,29 @@ export class TableScene {
     return ring;
   }
 
+  /** Put a border on each of the most recently accepted cards still on the table, and pulse when the set changes. */
+  private syncFrames(): void {
+    const meshes = latestSet(this.view!)
+      .map((card) => this.cards.get(`c:${card}`))
+      .filter((obj) => obj?.zone === 'pile')
+      .map((obj) => obj!.mesh);
+    while (this.glows.length < meshes.length) {
+      const glow = new Mesh(this.glowGeometry, this.glowMaterial);
+      glow.position.z = CARD_THICKNESS / 2 + 0.003; // just in front of the card's face
+      glow.renderOrder = 5;
+      this.glows.push(glow);
+    }
+    this.glows.forEach((glow, i) => {
+      if (i >= meshes.length) glow.removeFromParent();
+      else if (glow.parent !== meshes[i]) meshes[i].add(glow);
+    });
+    const framed = meshes.map((m) => m.userData.card).join();
+    if (framed !== this.framed) {
+      this.framed = framed;
+      this.framePulse = this.calm ? 0 : FRAME_PULSE;
+    }
+  }
+
   /* ---------- syncing meshes with the game view ---------- */
 
   private faceMaterial(card: string): MeshLambertMaterial {
@@ -209,8 +250,8 @@ export class TableScene {
   private apply(): void {
     if (!this.view) return;
     // Viewers without a hand get a closer camera; this only changes between rounds.
-    fitCamera(this.camera, this.camera.aspect, holdsCards(this.view));
-    const layout = computeLayout(this.view, this.sel, this.camera.aspect);
+    fitCamera(this.camera, this.camera.aspect, holdsCards(this.view), this.desktop.matches);
+    const layout = computeLayout(this.view, this.sel, this.camera.aspect, this.desktop.matches);
     this.seats = layout.seats;
     const seen = new Set<string>();
 
@@ -234,7 +275,9 @@ export class TableScene {
     for (const [key, obj] of this.cards) {
       if (seen.has(key) || obj.dying) continue;
       // A rejected card goes back to the opponent who played it; anything else just leaves.
-      const seat = obj.zone === 'pending' ? this.seats.find((s) => s.id === obj.owner) : undefined;
+      // (A long accepted run can push its first cards past the visible pile: those are not rejected.)
+      const rejected = obj.zone === 'pending' && !this.view?.pile.includes(key.slice(2));
+      const seat = rejected ? this.seats.find((s) => s.id === obj.owner) : undefined;
       if (seat) {
         obj.target = seatPose(seat, this.camera.aspect);
         obj.bob = false;
@@ -245,6 +288,7 @@ export class TableScene {
       }
     }
 
+    this.syncFrames();
     this.syncLabels();
     this.kick();
   }
@@ -338,6 +382,14 @@ export class TableScene {
       else if (remaining > 0.003 || obj.bob) busy = true;
     }
 
+    if (this.framePulse > 0) {
+      this.framePulse = Math.max(0, this.framePulse - dt);
+      busy = true;
+    }
+    // Starts 30% oversized and shrinks onto the card.
+    const glowScale = 1 + 0.3 * (this.framePulse / FRAME_PULSE) ** 2;
+    for (const glow of this.glows) glow.scale.setScalar(glowScale);
+
     this.renderer.render(this.scene, this.camera);
     if (busy && !document.hidden) this.frame = requestAnimationFrame(this.tick);
   };
@@ -351,8 +403,8 @@ export class TableScene {
     const h = this.host.clientHeight;
     if (!w || !h) return;
     this.renderer.setSize(w, h, false);
-    fitCamera(this.camera, w / h, holdsCards(this.view));
-    this.chalkCircle.position.z = pileZ(w / h);
+    fitCamera(this.camera, w / h, holdsCards(this.view), this.desktop.matches);
+    this.chalkCircle.position.set(0, this.chalkCircle.position.y, pileZ(w / h));
     this.apply(); // card tilt depends on the camera angle
     this.kick();
   }

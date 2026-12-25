@@ -1,5 +1,5 @@
 /**
- * ใครไม่รู้ — game server.
+ * คิดแต่ไม่ถึง — game server.
  *
  * - The Worker serves the built Svelte app (via the `assets` config) and two API routes:
  *     POST /api/rooms            create a room, returns { code }
@@ -9,8 +9,9 @@
  *   that player may see (own hand; the secret rule goes to the judge only).
  */
 import { DurableObject } from "cloudflare:workers";
-import type { ClientMsg, LogEntry, Phase, View } from "../shared/protocol";
-import { RULES } from "./rules";
+import { MAX_WATCHERS } from "../shared/protocol";
+import type { ClientMsg, Guess, LogEntry, Pending, Phase, View } from "../shared/protocol";
+import { RULES, checkRun } from "./rules";
 
 interface Env {
   ROOM: DurableObjectNamespace<Room>;
@@ -24,12 +25,14 @@ const ROOM_TTL_MS = 24 * 60 * 60 * 1000; // idle rooms are wiped after a day
 const MIN_HAND = 4;
 const MAX_HAND = 10;
 const MAX_PLAYERS = 12;
+/** When the draw pile runs dry, this many top cards stay on the table; the rest are reshuffled. */
+const PILE_KEEP = 5;
 
 interface RoomState {
   code: string;
   seq: number;                              // counter for public player ids
   tokens: Record<string, string>;           // private device token -> public player id
-  players: Record<string, { name: string; t: number }>;
+  players: Record<string, { name: string; t: number; watch?: boolean }>;
   host: string;
   judge: string;
   phase: Phase;
@@ -39,18 +42,24 @@ interface RoomState {
   rule: number | null;                      // SECRET: only ever sent to the judge
   order: string[];                          // turn order (everyone except the judge)
   hands: Record<string, string[]>;          // SECRET: each hand goes to its owner only
-  pile: string[];                           // accepted cards, oldest first
+  pile: string[];                           // accepted cards still on the table, oldest first
+  all: string[];                            // every card accepted this round, oldest first (never trimmed)
+  deck: string[];                           // SECRET: draw pile
+  discard: string[];                        // hands thrown away after a challenge (face down)
   log: LogEntry[];
+  events: number;                           // log entries written this round
   turn: number;                             // index into `order`
-  pending: { u: string; c: string } | null; // card waiting for the judge
+  pending: Pending | null;                  // cards or a challenge waiting for the judge
+  /** Guessing phase. `opts` are rule indexes and stay on the server; players only ever get the texts. */
+  guess: { who: string; opts: number[]; out: string[] } | null;
   winner: string | null;
   reveal: string | null;                    // rule text, public once the round ends
 }
 
-/** Card ids are three digits: animal (0-3), colour (0-2), number (1-6). */
+/** Card ids are three digits: kind (0-3), colour (0-3), number (1-5). 80 cards. */
 function fullDeck(): string[] {
   const deck: string[] = [];
-  for (let a = 0; a < 4; a++) for (let c = 0; c < 3; c++) for (let n = 1; n <= 6; n++) deck.push(`${a}${c}${n}`);
+  for (let a = 0; a < 4; a++) for (let c = 0; c < 4; c++) for (let n = 1; n <= 5; n++) deck.push(`${a}${c}${n}`);
   return deck;
 }
 
@@ -106,6 +115,12 @@ export class Room extends DurableObject<Env> {
     // Load saved state before handling anything (also after waking from hibernation).
     ctx.blockConcurrencyWhile(async () => {
       this.s = (await ctx.storage.get<RoomState>("state")) ?? null;
+      // Rooms saved by an older version (different deck, no guessing phase): back to the lobby.
+      if (this.s && this.s.guess === undefined) {
+        Object.assign(this.s, { phase: "lobby", rule: null, pending: null, guess: null, deck: [], discard: [], log: [], used: [] });
+      }
+      // Rooms saved before the full history existed: start it from what is on the table.
+      if (this.s && !this.s.all) this.s.all = [...this.s.pile];
     });
   }
 
@@ -115,7 +130,7 @@ export class Room extends DurableObject<Env> {
     this.s = {
       code, seq: 0, tokens: {}, players: {}, host: "", judge: "",
       phase: "lobby", round: 0, handSize: 7, used: [], rule: null,
-      order: [], hands: {}, pile: [], log: [], turn: 0, pending: null, winner: null, reveal: null,
+      order: [], hands: {}, pile: [], all: [], deck: [], discard: [], log: [], events: 0, turn: 0, pending: null, guess: null, winner: null, reveal: null,
     };
     await this.save();
     return true;
@@ -207,8 +222,18 @@ export class Room extends DurableObject<Env> {
       case "judge": // host picks who knows the rule
         need(isHost && s.phase === "lobby", "เฉพาะหัวห้องเลือกคนรู้กฎได้");
         need(!!s.players[msg.id], "ไม่พบผู้เล่นคนนี้");
+        need(!s.players[msg.id].watch, "คนนี้เป็นผู้ชม เป็นคนรู้กฎไม่ได้");
         s.judge = msg.id;
         break;
+
+      case "watch": { // anyone takes or gives up an observer seat; it counts from the next deal
+        need(!isJudge || s.phase === "lobby", "คนรู้กฎเปลี่ยนเป็นผู้ชมได้หลังจบรอบ");
+        const taken = Object.values(s.players).filter((p) => p.watch).length;
+        need(!msg.on || !!s.players[pid].watch || taken < MAX_WATCHERS, "ที่นั่งผู้ชมเต็มแล้ว");
+        s.players[pid].watch = !!msg.on;
+        if (s.phase === "lobby") this.seatJudge();
+        break;
+      }
 
       case "size":
         need(isHost && s.phase === "lobby", "เฉพาะหัวห้องปรับจำนวนไพ่ได้");
@@ -220,33 +245,79 @@ export class Room extends DurableObject<Env> {
         this.deal();
         break;
 
-      case "play": { // current player puts a card forward
+      case "play": { // current player puts one or more cards forward, in order
         need(s.phase === "play" && !s.pending, "ยังลงไพ่ไม่ได้ตอนนี้");
         need(s.order[s.turn] === pid, "ยังไม่ถึงตาคุณ");
-        need((s.hands[pid] || []).includes(msg.c), "ไพ่ใบนี้ไม่อยู่ในมือ");
-        s.pending = { u: pid, c: msg.c };
+        const hand = s.hands[pid] || [];
+        const cards = Array.isArray(msg.c) ? msg.c.map(String) : [];
+        need(cards.length >= 1, "เลือกไพ่อย่างน้อย 1 ใบ");
+        need(new Set(cards).size === cards.length && cards.every((c) => hand.includes(c)), "ไพ่ใบนี้ไม่อยู่ในมือ");
+        s.pending = { u: pid, k: "play", c: cards };
         break;
       }
 
-      case "verdict": { // judge accepts or rejects the pending card
-        need(isJudge && s.phase === "play" && !!s.pending, "ยังไม่มีไพ่ให้ตัดสิน");
+      case "verdict": { // judge passes or fails the whole run of pending cards
+        need(isJudge && s.phase === "play" && s.pending?.k === "play", "ยังไม่มีไพ่ให้ตัดสิน");
         const { u, c } = s.pending!;
         const ok = !!msg.ok;
-        s.log = [...s.log, { u, c, ok }].slice(-30);
+        this.addLog({ u, k: "play", c, ok });
         s.pending = null;
         if (ok) {
-          s.hands[u] = s.hands[u].filter((x) => x !== c);
-          s.pile.push(c);
-          if (s.hands[u].length === 0) { this.finish(u); break; }
-        } // rejected: the card never left the hand
-        s.turn = (s.turn + 1) % s.order.length;
+          s.hands[u] = s.hands[u].filter((x) => !c.includes(x));
+          this.lay(c);
+          if (s.hands[u].length === 0) { this.startGuess(u); break; }
+        } // failed: none of the cards ever left the hand
+        this.nextTurn();
+        break;
+      }
+
+      case "challenge": { // current player claims none of their cards fits
+        need(s.phase === "play" && !s.pending, "ยังท้าไม่ได้ตอนนี้");
+        need(s.order[s.turn] === pid, "ยังไม่ถึงตาคุณ");
+        s.pending = { u: pid, k: "challenge", c: [] }; // the hand itself is laid open for everyone (see viewFor)
+        break;
+      }
+
+      case "resolve": { // judge answers a challenge
+        need(isJudge && s.phase === "play" && s.pending?.k === "challenge", "ยังไม่มีการท้าให้ตัดสิน");
+        const { u } = s.pending!;
+        const hand = s.hands[u] || [];
+        const none = msg.c === null || msg.c === undefined;
+        need(none || hand.includes(String(msg.c)), "ไพ่ใบนี้ไม่อยู่ในมือของคนท้า");
+        s.pending = null;
+        if (none) {
+          // The player was right: the whole hand is thrown away and replaced with one card fewer.
+          this.addLog({ u, k: "challenge", c: [], ok: true });
+          s.discard.push(...hand);
+          s.hands[u] = this.draw(hand.length - 1);
+          if (s.hands[u].length === 0) { this.startGuess(u); break; } // it was their last card
+        } else {
+          // The player was wrong: the judge plays one card that fits, and they draw one to replace it.
+          const card = String(msg.c);
+          this.addLog({ u, k: "challenge", c: [card], ok: false });
+          this.lay([card]);
+          s.hands[u] = [...hand.filter((x) => x !== card), ...this.draw(1)];
+        }
+        this.nextTurn();
+        break;
+      }
+
+      case "guess": { // the current guesser names the rule
+        need(s.phase === "guess" && s.guess?.who === pid, "ยังไม่ถึงตาคุณทาย");
+        const pick = s.guess!.opts[Number(msg.i)];
+        need(pick !== undefined, "เลือกคำตอบ 1 ข้อ");
+        if (pick === s.rule) { this.finish(pid); break; }
+        this.addLog({ u: pid, k: "guess", c: [], ok: false });
+        s.guess!.out.push(pid);
+        this.passGuess();
         break;
       }
 
       case "skip":
-        need((isJudge || isHost) && s.phase === "play", "ข้ามตาไม่ได้");
-        s.pending = null;
-        s.turn = (s.turn + 1) % s.order.length;
+        need((isJudge || isHost) && (s.phase === "play" || s.phase === "guess"), "ข้ามตาไม่ได้");
+        if (s.phase === "guess") { this.passGuess(); break; }
+        s.pending = null; // pending cards and a challenged hand never left the player's hand
+        this.nextTurn();
         break;
 
       case "reroll": // judge may swap the rule until the first card is played
@@ -255,16 +326,20 @@ export class Room extends DurableObject<Env> {
         break;
 
       case "end": // judge stops the round early and reveals the rule
-        need(isJudge && s.phase === "play", "เฉพาะคนรู้กฎจบรอบได้");
+        need(isJudge && (s.phase === "play" || s.phase === "guess"), "เฉพาะคนรู้กฎจบรอบได้");
         this.finish(null);
         break;
 
       case "lobby": { // host returns everyone to the lobby; judge seat moves on
         need(isHost && s.phase !== "lobby", "เฉพาะหัวห้องเริ่มรอบใหม่ได้");
         const ids = this.sortedIds();
-        s.judge = ids[(ids.indexOf(s.judge) + 1) % ids.length] ?? s.host;
+        const from = ids.indexOf(s.judge);
+        // The seat moves to the next person who is not just watching.
+        const next = [...ids.slice(from + 1), ...ids.slice(0, from + 1)].find((id) => !s.players[id].watch);
+        s.judge = next ?? s.host;
         s.phase = "lobby";
         s.pending = null;
+        s.guess = null;
         s.rule = null;
         break;
       }
@@ -294,8 +369,11 @@ export class Room extends DurableObject<Env> {
   private deal(): void {
     const s = this.s!;
     const ids = this.sortedIds();
-    if (!s.players[s.judge]) s.judge = s.host;
-    const order = ids.filter((id) => id !== s.judge);
+    this.seatJudge();
+    if (s.players[s.judge]?.watch) throw new GameError("ทุกคนเป็นผู้ชม ต้องมีคนรู้กฎ 1 คน");
+    // Turn order runs round the table starting with the player after the judge. Observers get no seat.
+    const seat = ids.indexOf(s.judge);
+    const order = [...ids.slice(seat + 1), ...ids.slice(0, seat)].filter((id) => !s.players[id].watch);
     if (order.length < 1) throw new GameError("ต้องมีคนเล่นอย่างน้อย 1 คนนอกจากคนรู้กฎ");
 
     const deck = shuffle(fullDeck());
@@ -306,14 +384,58 @@ export class Room extends DurableObject<Env> {
 
     s.round += 1;
     s.order = order;
-    s.turn = s.round % order.length; // rotate who starts
+    s.turn = 0;
     s.pile = [starter];
+    s.all = [starter];
+    s.deck = deck;
+    s.discard = [];
     s.log = [];
+    s.events = 0;
     s.pending = null;
+    s.guess = null;
     s.winner = null;
     s.reveal = null;
     s.rule = this.drawRule(null);
     s.phase = "play";
+  }
+
+  /** Put accepted cards on the table. */
+  private lay(cards: string[]): void {
+    this.s!.pile.push(...cards);
+    this.s!.all.push(...cards);
+  }
+
+  private nextTurn(): void {
+    const s = this.s!;
+    s.turn = (s.turn + 1) % s.order.length;
+  }
+
+  private addLog(entry: LogEntry): void {
+    const s = this.s!;
+    s.log = [...s.log, entry].slice(-30);
+    s.events = (s.events ?? 0) + 1; // `?? 0`: rooms saved before this field existed
+  }
+
+  /**
+   * Take up to `n` cards from the draw pile. When it runs dry, reshuffle the
+   * discards, then the table pile below its top few cards. May return fewer
+   * than `n` if every card is already in someone's hand.
+   */
+  private draw(n: number): string[] {
+    const s = this.s!;
+    const out: string[] = [];
+    while (out.length < n) {
+      if (!s.deck.length) {
+        if (s.discard.length) {
+          s.deck = shuffle(s.discard);
+          s.discard = [];
+        } else if (s.pile.length > PILE_KEEP) {
+          s.deck = shuffle(s.pile.splice(0, s.pile.length - PILE_KEEP));
+        } else break;
+      }
+      out.push(s.deck.pop()!);
+    }
+    return out;
   }
 
   private drawRule(avoid: number | null): number {
@@ -323,10 +445,30 @@ export class Room extends DurableObject<Env> {
     return pool[Math.floor(Math.random() * pool.length)];
   }
 
+  /**
+   * `first` has no cards left: they get the first try at naming the rule, picking from
+   * the real rule and two decoys. A wrong pick passes the same three on to the next player.
+   */
+  private startGuess(first: string): void {
+    const s = this.s!;
+    const decoys = shuffle(RULES.map((_, i) => i).filter((i) => i !== s.rule)).slice(0, 2);
+    s.phase = "guess";
+    s.pending = null;
+    s.guess = { who: first, opts: shuffle([s.rule!, ...decoys]), out: [] };
+  }
+
+  /** Hand the guess to the next player round the table. */
+  private passGuess(): void {
+    const s = this.s!;
+    const g = s.guess!;
+    g.who = s.order[(s.order.indexOf(g.who) + 1) % s.order.length];
+  }
+
   private finish(winner: string | null): void {
     const s = this.s!;
     s.phase = "end";
     s.pending = null;
+    s.guess = null;
     s.winner = winner;
     if (s.rule !== null) {
       s.reveal = RULES[s.rule].t;
@@ -335,6 +477,14 @@ export class Room extends DurableObject<Env> {
   }
 
   /* ---------- plumbing ---------- */
+
+  /** Keep the judge seat on someone who is in the room and not just watching, if there is such a person. */
+  private seatJudge(): void {
+    const s = this.s!;
+    const fits = (id: string) => !!s.players[id] && !s.players[id].watch;
+    if (fits(s.judge)) return;
+    s.judge = fits(s.host) ? s.host : this.sortedIds().find(fits) ?? s.host;
+  }
 
   private sortedIds(): string[] {
     const p = this.s!.players;
@@ -360,13 +510,36 @@ export class Room extends DurableObject<Env> {
     const isJudge = pid === s.judge;
     return {
       code: s.code, me: pid, host: s.host, judge: s.judge, phase: s.phase, round: s.round, handSize: s.handSize,
-      players: this.sortedIds().map((id) => ({ id, name: s.players[id].name, on: online.has(id) })),
-      order: s.order, counts, turn: s.turn, pile: s.pile, log: s.log, pending: s.pending,
+      players: this.sortedIds().map((id) => ({ id, name: s.players[id].name, on: online.has(id), watch: !!s.players[id].watch })),
+      order: s.order, counts, turn: s.turn, pile: s.pile, all: s.all, log: s.log, events: s.events ?? 0, pending: s.pending,
+      deck: s.deck.length,
+      // A challenger's hand lies open for everyone until the challenge is answered.
+      shown: s.phase === "play" && s.pending?.k === "challenge" ? s.hands[s.pending.u] || [] : [],
+      guess: this.guessFor(pid),
       winner: s.winner, reveal: s.reveal,
       hand: s.hands[pid] || [],
-      rule: isJudge && s.phase === "play" && s.rule !== null ? RULES[s.rule] : null,
+      auto: isJudge ? this.autoCheck() : null,
+      rule: isJudge && (s.phase === "play" || s.phase === "guess") && s.rule !== null ? { at: RULES[s.rule].at, t: RULES[s.rule].t } : null,
       fresh: s.log.length === 0 && !s.pending,
     };
+  }
+
+  /** The guessing phase as `pid` may see it: only the current guesser gets the three options. */
+  private guessFor(pid: string): Guess | null {
+    const g = this.s!.guess;
+    if (this.s!.phase !== "guess" || !g) return null;
+    return { who: g.who, out: g.out, opts: pid === g.who ? g.opts.map((i) => RULES[i].t) : [] };
+  }
+
+  /** The server's own reading of the secret rule for whatever is pending (see `View.auto`). */
+  private autoCheck(): boolean[] | null {
+    const s = this.s!;
+    if (s.phase !== "play" || s.rule === null || !s.pending) return null;
+    const rule = RULES[s.rule];
+    if (s.pending.k === "play") return checkRun(rule, s.pile, s.pending.c);
+    // Challenge: each card in the hand is tried on its own as the next card.
+    const fits = (s.hands[s.pending.u] || []).map((c) => checkRun(rule, s.pile, [c]));
+    return fits.every((r) => r !== null) ? fits.map((r) => r![0]) : null;
   }
 
   /** Send every connected player their own view. */

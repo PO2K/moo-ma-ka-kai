@@ -11,7 +11,8 @@
 
   interface Props {
     room: View;
-    sel: string | null;
+    /** Selected cards, in play order. */
+    sel: string[];
     /** A card in the viewer's hand was tapped. */
     onpick: (card: string) => void;
     /** WebGL could not start; the parent should switch to the 2D board. */
